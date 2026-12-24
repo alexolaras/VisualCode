@@ -33,6 +33,10 @@ impl H128 {
     pub fn as_bytes(&self) -> &[u8; 16] {
         &self.0
     }
+
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        H128(bytes)
+    }
 }
 
 impl fmt::Display for H128 {

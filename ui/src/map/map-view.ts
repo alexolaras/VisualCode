@@ -2,6 +2,7 @@ import { Application, Container, Graphics } from 'pixi.js';
 import { between, type Camera, overview, pan, pointAt, zoomAt } from './camera';
 import { Letters } from './letters';
 import { BACKGROUND, SELECTION } from './palette';
+import { follow, type Path, pathTo, stepTo } from './path';
 import { Materials, ScopeView } from './scope-view';
 import { nameOf, type Tile } from './tile';
 
@@ -110,11 +111,13 @@ export class MapView {
    * Shows these scopes instead of what was there before. Each must come after the one around it.
    *
    * Anyone who has moved the map keeps looking at the same container, even if it is now
-   * somewhere else.
+   * somewhere else. Ids may have changed, so it is found by its name.
    */
   show(tiles: readonly Tile[]) {
     const before = this.#moved ? this.#scopeInTheMiddle() : undefined;
-    const selected = this.#selected && idOf(this.#selected);
+    const middle = before && this.#pathTo(before);
+    const { scope: around, block = 0 } = this.#selected ?? {};
+    const selected = around && [...this.#pathTo(around), stepTo(around.tile, block)];
     this.#selected = undefined;
     for (const scope of this.#scopes.values()) {
       scope.destroy();
@@ -131,10 +134,12 @@ export class MapView {
     }
     // Close enough to read the smallest names easily.
     this.#maxZoom = 3 / Math.min(1, ...tiles.map(({ id }) => this.#scopes.get(id)?.scale ?? 1));
-    if (selected !== undefined) {
-      this.#select(this.#find(selected));
+    if (selected) {
+      const id = this.#follow(selected);
+      this.#select(id === undefined ? undefined : this.#find(id));
     }
-    const after = before && this.#scopes.get(before.tile.id);
+    const id = middle && this.#follow(middle);
+    const after = id === undefined ? undefined : this.#scopes.get(id);
     if (before && after) {
       this.camera = sameView(this.#camera, before, after);
     } else {
@@ -226,6 +231,15 @@ export class MapView {
       }
     };
     step();
+  }
+
+  #pathTo({ tile }: ScopeView): Path {
+    return pathTo(tile, (id) => this.#scopes.get(id)?.tile);
+  }
+
+  #follow(path: Path): number | undefined {
+    const [root] = this.#scopes.values();
+    return root && follow(path, root.tile, (id) => this.#scopes.get(id)?.tile);
   }
 
   #find(id: number): Place | undefined {

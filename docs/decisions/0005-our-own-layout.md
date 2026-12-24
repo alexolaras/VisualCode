@@ -1,6 +1,6 @@
 # 5. Our own layout: computed once, then left alone
 
-Accepted, December 2026. The first half is built.
+Accepted, December 2026. Built, see also [0013](0013-what-is-saved-about-a-folder.md).
 
 ## Why this needs deciding
 

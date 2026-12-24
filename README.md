@@ -4,8 +4,8 @@ A live map of a codebase. Zoom from packages down to functions, see what calls w
 Every wire on the map comes from a compiler's own understanding of the code, not from guesses.
 
 **Status: early development.** The window opens a folder with C#, TypeScript, JavaScript or Vue code, or a mix of them,
-and draws its map, with wires. Positions are not saved yet, so it searches for the wires again each time. There is no
-text search, and folders with very many files are hard to read.
+and draws its map, with wires. When you open the folder again, the map is there at once, and every block is where it
+was. There is no text search, and folders with very many files are hard to read.
 
 ## What works today
 
@@ -16,10 +16,12 @@ text search, and folders with very many files are hard to read.
 | the same for C#, in Jellyfin | 99.99% of 13,486 | 99.9% |
 | the same for C#, in Kavita | 100% of 33,287 | 99.9% |
 | the same for Rust, in ripgrep | 100% of 9,258 | 100% |
-| Opening excalidraw, 278,000 lines: until its 10,919 blocks appear | 0.8 s | 2 s |
+| Opening excalidraw, 278,000 lines: until its 10,919 blocks appear | 0.7 s | 2 s |
 | until its wires appear | 14 s | 45 s |
+| Opening it again: until all of that appears | 0.7 s | 1 s |
 | Opening Jellyfin, 280,000 lines: until its 18,431 blocks appear | 1.3 s | 2 s |
-| until its wires appear | 103 s | |
+| until its wires appear | 92 to 103 s | |
+| Opening it again: until all of that appears | 1.0 s | |
 | Frame time while moving around in it, 95th percentile | 13.5 ms | 16.7 ms |
 | Wire crossings compared with ELK, worst of ten real scopes | 1.13 times | 1.3 times |
 
@@ -53,6 +55,20 @@ tells npm what a project depends on. We switch that off, and a test makes sure t
 `dotnet restore`. We switch that off too, and the window says where packages are missing. Only a project that asks for
 an MSBuild SDK of its own can still make .NET download that one.
 
+## What is saved
+
+Your maps are saved on your computer, in the app's own data folder, and never next to your code. They hold the names of
+files, types and functions, and where the blocks are, but no source code. To remove them, delete this folder:
+
+| | |
+|---|---|
+| Windows | `%LOCALAPPDATA%\io.github.alexolaras.visualcode\maps` |
+| macOS | `~/Library/Application Support/io.github.alexolaras.visualcode/maps` |
+| Linux | `~/.local/share/io.github.alexolaras.visualcode/maps` |
+
+If nothing has changed since the last time, no language server is started. Otherwise the window shows what it knows and
+searches again in the background. **Refresh** does that at any time.
+
 ## Development
 
 You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 22.12 or later and the
@@ -79,7 +95,7 @@ npm run app                                 # opens the window, and reloads it w
 | `cargo xtask corpus` | Downloads five real repositories and the tools to check against, into `.corpus/` (4.3 GB) |
 | `cargo xtask accuracy` | Compares our wires in those repositories with what other tools say |
 | `cargo test -p plat-langs -p plat-engine -- --ignored` | Tests with the real language servers |
-| `cargo xtask frames` | Opens excalidraw in the window for half a minute and measures how evenly it draws |
+| `cargo xtask frames` | Opens excalidraw in the window twice, for a minute in all, and measures how fast that is and how evenly it draws |
 | `npm run check`, `npm test` (in `ui`) | Checks and tests the UI |
 
 `cargo test --workspace` includes the window. It needs `npm run build` in `ui` first, and the language servers.
@@ -93,6 +109,7 @@ crates/
   plat-lsp        asks language servers where references lead
   plat-langs      which server to run for each language, and how
   plat-layout     places the blocks of a scope
+  plat-store      keeps maps between two runs
   plat-engine     turns a folder into a map, using all of the above
 apps/desktop      the window
 ui                what the window shows

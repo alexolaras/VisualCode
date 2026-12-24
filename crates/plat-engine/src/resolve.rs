@@ -16,6 +16,7 @@ use crate::Folder;
 const FILES_AT_ONCE: usize = 32;
 
 /// A language server to ask about the files in one language.
+#[derive(Clone, Debug)]
 pub struct LanguageServer {
     pub lang: LangId,
     pub spec: ServerSpec,
@@ -161,6 +162,41 @@ fn names<'a>(sources: impl Iterator<Item = &'a SourceFile>) -> HashSet<&'a str> 
 }
 
 impl Answers {
+    /// What a server would say about some languages if names were all that counts: each one leads to
+    /// everything that is called like that.
+    #[cfg(test)]
+    pub(crate) fn by_name(folder: &Folder, langs: &[LangId]) -> Answers {
+        use plat_lsp::{Location, Place};
+
+        let sources = || {
+            let sources = folder.sources.iter();
+            sources.filter(|(_, source)| langs.contains(&source.grammar.lang()))
+        };
+        let mut places: BTreeMap<&str, Vec<Location>> = BTreeMap::new();
+        for (file, source) in sources() {
+            for decl in &source.facts.decls {
+                let at = |offset| source.lines.utf16(&source.text, offset);
+                places.entry(&decl.name).or_default().push(Location {
+                    place: Place::Inside(file.clone()),
+                    start: at(decl.name_span.start),
+                    end: at(decl.name_span.end),
+                });
+            }
+        }
+        let answers = sources().map(|(file, source)| {
+            let answer = |site: &Site| match places.get(site.span.of(&source.text)) {
+                Some(places) => Some(Answer::Found(places.clone())),
+                None => Some(Answer::NotFound),
+            };
+            (file.clone(), source.facts.sites.iter().map(answer).collect())
+        });
+        Answers {
+            by_file: answers.collect(),
+            problems: langs.iter().map(|&lang| (lang, vec![])).collect(),
+            failures: vec![],
+        }
+    }
+
     /// Where a reference leads, by its position among the sites of its file.
     ///
     /// Usually to one place. To none if the server knows nothing or failed.

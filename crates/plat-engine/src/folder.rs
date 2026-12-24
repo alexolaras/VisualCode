@@ -22,6 +22,8 @@ pub struct Folder {
     pub configs: BTreeMap<RelPath, String>,
     /// The `.csproj` files.
     pub projects: BTreeMap<RelPath, String>,
+    /// Other files that say how C# projects are built.
+    pub builds: BTreeMap<RelPath, String>,
     /// Source files that are not in `sources`.
     pub omitted: BTreeMap<RelPath, Omission>,
 }
@@ -54,6 +56,7 @@ enum Content {
     Manifest(String),
     Config(String),
     Project(String),
+    Build(String),
     Omitted(Omission),
 }
 
@@ -74,6 +77,7 @@ impl Folder {
             manifests: BTreeMap::new(),
             configs: BTreeMap::new(),
             projects: BTreeMap::new(),
+            builds: BTreeMap::new(),
             omitted: BTreeMap::new(),
         };
         for (content, file) in contents {
@@ -82,6 +86,7 @@ impl Folder {
                 Content::Manifest(text) => drop(folder.manifests.insert(file, text)),
                 Content::Config(text) => drop(folder.configs.insert(file, text)),
                 Content::Project(text) => drop(folder.projects.insert(file, text)),
+                Content::Build(text) => drop(folder.builds.insert(file, text)),
                 Content::Omitted(why) => drop(folder.omitted.insert(file, why)),
             }
         }
@@ -106,6 +111,9 @@ fn read(file: &RelPath, path: &Path, langs: &[LangId]) -> Option<Content> {
     }
     if is_tsconfig(name) {
         return text(path).ok().map(Content::Config);
+    }
+    if langs.contains(&LangId::CSharp) && plat_langs::is_build_file(name) {
+        return text(path).ok().map(Content::Build);
     }
     match name.rsplit_once('.')? {
         // One that cannot be read is a project all the same. Its language server will complain.

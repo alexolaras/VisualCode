@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
-use plat_model::{LangId, Node, NodeId, NodeKind, RefKind, TypeFlavor};
+use plat_model::{NodeId, RefKind};
 
-use crate::{Answers, Folder, Graph};
+use crate::{Folder, Graph, Links};
 
 /// A place in the code that refers to something on the map.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -24,46 +24,16 @@ pub struct Wire {
 pub type Wires = HashMap<NodeId, Vec<Wire>>;
 
 /// Every reference that leads from one block to another, in an order that does not vary.
-pub fn references(folder: &Folder, graph: &Graph, answers: &Answers) -> Vec<Reference> {
+pub fn references(folder: &Folder, graph: &Graph, links: &Links) -> Vec<Reference> {
     let mut references = Vec::new();
-    for (file, source) in &folder.sources {
-        for (index, site) in source.facts.sites.iter().enumerate() {
-            let Some(from) = graph.block(file, site.owner) else { continue };
-            let targets = answers.targets(file, index, &folder.sources);
-            let is_outside = targets.iter().any(|target| graph.target(target).is_none());
-            let mut targets: Vec<_> = targets
-                .iter()
-                .filter_map(|target| graph.target(target))
-                .filter(|&target| !(is_outside && can_add(graph, target)))
-                .collect();
-            // A name can stand for several things. Overloads of one function are a single block.
-            targets.sort_unstable();
-            targets.dedup();
-            let elsewhere = targets.into_iter().filter(|&to| to != from);
-            references.extend(elsewhere.map(|to| Reference { from, to, kind: site.kind }));
+    for (file, site, to) in links.iter() {
+        let site = &folder.sources[file].facts.sites[site as usize];
+        if let Some(from) = graph.block(file, site.owner).filter(|&from| from != to) {
+            references.push(Reference { from, to, kind: site.kind });
         }
     }
     references.sort_unstable();
     references
-}
-
-/// Whether a declaration can add to one that is somewhere else.
-///
-/// With `interface Window`, code extends the one that browsers have. The name still stands for
-/// that, and not for the addition. But `const abs = Math.abs` is a thing of its own, even though
-/// the server also names the function outside that a call of it ends up in.
-///
-/// Only in TypeScript. In C#, the other parts of a type are the same type.
-fn can_add(graph: &Graph, id: NodeId) -> bool {
-    let Node { key, kind, parent, .. } = graph.node(id);
-    let is_inside_file = |parent| graph.node(parent).kind == NodeKind::Module;
-    key.lang == LangId::TypeScript
-        && match kind {
-            NodeKind::Type(TypeFlavor::Interface) => true,
-            // A namespace, as opposed to a file.
-            NodeKind::Module => parent.is_some_and(is_inside_file),
-            _ => false,
-        }
 }
 
 /// Draws each reference once: in the scope where it leads from one block to another.

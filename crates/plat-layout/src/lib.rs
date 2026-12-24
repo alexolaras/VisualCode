@@ -6,6 +6,7 @@
 //! All arithmetic is on whole numbers and nothing is random, so the same input
 //! gives the same map on every machine.
 
+mod anchored;
 mod coordinates;
 mod cycles;
 mod layering;
@@ -13,6 +14,7 @@ mod ordering;
 pub mod quality;
 mod seed;
 
+pub use anchored::{Place, anchored};
 pub use seed::{Layout, seed};
 
 /// Block sizes and positions are multiples of this.
@@ -29,4 +31,8 @@ pub struct Size {
 pub struct Point {
     pub x: i32,
     pub y: i32,
+}
+
+fn up_to_grid(length: i32) -> i32 {
+    (length + GRID - 1).div_euclid(GRID) * GRID
 }

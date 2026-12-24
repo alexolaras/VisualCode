@@ -1,0 +1,431 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use plat_model::{H128, LangId, NodeId, Tile};
+use plat_store::Saved;
+
+use crate::scene::untidy;
+use crate::setup::setup;
+use crate::{
+    Answers, Folder, Graph, Health, LanguageServer, Links, Places, Progress, references, resolve,
+    scene, wires,
+};
+
+/// The map of a folder, with the wires that are known so far and a place for every block.
+///
+/// A map never changes. Whatever adds to it makes a new one, so the old one can still be shown.
+pub struct Map {
+    code: Arc<Code>,
+    links: Arc<Links>,
+    places: Places,
+    tiles: Vec<Tile>,
+}
+
+/// What does not change as long as nobody reads the folder again.
+struct Code {
+    folder: Folder,
+    graph: Graph,
+    servers: Vec<LanguageServer>,
+    /// What each server would find now. See [`setup`].
+    setups: BTreeMap<LangId, H128>,
+}
+
+impl Map {
+    /// `servers` are those for the languages in the folder. None of them is started yet.
+    pub fn new(folder: Folder, servers: Vec<LanguageServer>, saved: &Saved) -> Map {
+        let graph = Graph::new(&folder);
+        let keys: HashMap<String, NodeId> =
+            graph.ids().map(|id| (graph.node(id).key.to_string(), id)).collect();
+        let nodes: Vec<Option<NodeId>> =
+            saved.blocks.iter().map(|block| keys.get(&block.key).copied()).collect();
+        let links = Links::recall(saved, &folder, &nodes);
+        let places = Places::recall(saved, &graph, &nodes);
+        let setups = servers.iter().map(|server| (server.lang, setup(&folder, server))).collect();
+        Map::draw(Arc::new(Code { folder, graph, servers, setups }), Arc::new(links), places)
+    }
+
+    fn draw(code: Arc<Code>, links: Arc<Links>, places: Places) -> Map {
+        let Code { folder, graph, .. } = &*code;
+        let wires = wires(graph, &references(folder, graph, &links));
+        let tiles = scene(graph, &wires, &places);
+        Map { tiles, code, links, places }
+    }
+
+    pub fn folder(&self) -> &Folder {
+        &self.code.folder
+    }
+
+    /// The languages that can be searched.
+    pub fn langs(&self) -> Vec<LangId> {
+        self.code.setups.keys().copied().collect()
+    }
+
+    /// One for each container, before those inside it.
+    pub fn tiles(&self) -> &[Tile] {
+        &self.tiles
+    }
+
+    pub fn health(&self) -> Health {
+        Health::check(self.folder(), &self.links)
+    }
+
+    /// The languages that have to be searched because something is new, or did not work before.
+    pub fn outdated(&self) -> Vec<LangId> {
+        let langs = self.code.setups.keys().copied();
+        langs.filter(|&lang| !self.is_complete(lang) || self.links.has_gaps(lang)).collect()
+    }
+
+    /// Whether the files in a language are what its server has seen. That is also so if there are
+    /// none.
+    fn is_complete(&self, lang: LangId) -> bool {
+        let Code { folder, setups, .. } = &*self.code;
+        setups.get(&lang).is_none_or(|setup| self.links.is_complete(folder, lang, *setup))
+    }
+
+    /// Asks the servers for some languages where all references lead.
+    ///
+    /// Servers may run code from the folder, so the user must have agreed to that.
+    pub async fn search(&self, langs: &[LangId], progress: impl Fn(Progress) + Sync) -> Answers {
+        let servers = self.code.servers.iter().filter(|server| langs.contains(&server.lang));
+        let servers: Vec<LanguageServer> = servers.cloned().collect();
+        resolve(self.folder(), &servers, progress).await
+    }
+
+    /// The same map with what a search has found.
+    pub fn with_answers(&self, answers: &Answers) -> Map {
+        let Code { folder, graph, setups, .. } = &*self.code;
+        let links = self.links.renewed(folder, graph, answers, setups);
+        Map::draw(self.code.clone(), Arc::new(links), self.places.clone()).settled()
+    }
+
+    /// Blocks stay where they are from now on. Without its wires, nobody knows a good place for a
+    /// new block, so those have to wait until their language has been searched.
+    fn settled(mut self) -> Map {
+        let complete = HashMap::from(LangId::ALL.map(|lang| (lang, self.is_complete(lang))));
+        let is_final = |id| complete[&self.code.graph.node(id).key.lang];
+        self.places = self.places.renewed(&self.tiles, is_final);
+        self
+    }
+
+    /// The containers that have become hard to read, because blocks kept their places while the
+    /// code changed.
+    pub fn untidy(&self) -> Vec<NodeId> {
+        untidy(&self.tiles)
+    }
+
+    /// The same map with the contents of these containers laid out anew.
+    pub fn tidied(&self, containers: &[NodeId]) -> Map {
+        let contents = containers.iter().flat_map(|&id| self.code.graph.children(id));
+        let places = self.places.without(contents);
+        Map::draw(self.code.clone(), self.links.clone(), places).settled()
+    }
+
+    /// What [`Map::new`] needs to show the same map again.
+    pub fn saved(&self) -> Saved {
+        let (files, searches) = self.links.saved(&self.code.folder);
+        Saved { blocks: self.places.saved(&self.code.graph), files, searches }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use plat_store::Store;
+
+    use super::*;
+
+    /// A folder with code that tests can change, and the file for its map.
+    struct Project {
+        home: PathBuf,
+        langs: &'static [LangId],
+    }
+
+    impl Project {
+        fn new(test: &str, langs: &'static [LangId], files: &[(&str, &str)]) -> Project {
+            let home = std::env::temp_dir().join(format!("plat-map-{}-{test}", std::process::id()));
+            let _ = fs::remove_dir_all(&home);
+            let project = Project { home, langs };
+            files.iter().for_each(|(file, text)| project.write(file, text));
+            project
+        }
+
+        fn write(&self, file: &str, text: &str) {
+            let path = self.home.join("code").join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        fn remove(&self, file: &str) {
+            fs::remove_file(self.home.join("code").join(file)).unwrap();
+        }
+
+        fn store(&self) -> Store {
+            Store::new(&self.home.join("maps"), &self.home.join("code"))
+        }
+
+        /// Starts the program and opens the folder.
+        fn open(&self) -> Map {
+            self.map(&self.store().load().unwrap())
+        }
+
+        fn map(&self, saved: &Saved) -> Map {
+            let folder = Folder::read(&self.home.join("code"), self.langs).unwrap();
+            let server = |&lang| LanguageServer {
+                lang,
+                spec: plat_langs::server(lang, "no-such-program".into()),
+                mapper: None,
+            };
+            Map::new(folder, self.langs.iter().map(server).collect(), saved)
+        }
+
+        /// Searches what has to be searched, and saves the result.
+        fn search(&self, map: &Map) -> Map {
+            let map = map.with_answers(&Answers::by_name(map.folder(), &map.outdated()));
+            self.store().save(&map.saved()).unwrap();
+            map
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.home);
+        }
+    }
+
+    /// Where each block is in its container, by its key.
+    fn positions(map: &Map) -> BTreeMap<String, (i32, i32)> {
+        let blocks = map.tiles.iter().flat_map(|tile| &tile.blocks);
+        let key = |id| map.code.graph.node(id).key.to_string();
+        blocks.map(|block| (key(block.id), (block.x, block.y))).collect()
+    }
+
+    /// Everything about the wires that does not depend on where the blocks are.
+    fn wires(map: &Map) -> Vec<(String, String, u32)> {
+        let name = |tile: &Tile, block: u32| {
+            map.code.graph.node(tile.blocks[block as usize].id).key.to_string()
+        };
+        let ends = |tile: &Tile| -> Vec<_> {
+            let wires = tile.wires.iter();
+            wires.map(|wire| (name(tile, wire.from), name(tile, wire.to), wire.count)).collect()
+        };
+        map.tiles.iter().flat_map(ends).collect()
+    }
+
+    const TS: &[LangId] = &[LangId::TypeScript];
+    const BOTH: &[LangId] = &[LangId::TypeScript, LangId::CSharp];
+
+    /// Three files that call each other in a row.
+    const SHOP: [(&str, &str); 4] = [
+        ("package.json", r#"{ "name": "shop" }"#),
+        ("main.ts", "function main() { total(); print(); }"),
+        ("total.ts", "function total() { return price(); }\nfunction print() {}"),
+        ("price.ts", "function price() { return 1; }"),
+    ];
+
+    #[test]
+    fn a_map_opens_the_way_it_was() {
+        let project = Project::new("again", TS, &SHOP);
+        let first = project.open();
+        assert_eq!(first.outdated(), TS);
+        assert_eq!(wires(&first), []);
+        assert_eq!(first.saved().blocks[1].place, None, "a place without wires is not for long");
+        let first = project.search(&first);
+        assert_eq!(wires(&first).len(), 2);
+
+        let again = project.open();
+        assert_eq!(again.outdated(), []);
+        assert_eq!(again.tiles, first.tiles);
+        assert_eq!(again.health(), first.health());
+        assert_eq!(again.saved(), first.saved());
+        // Asking again anyway changes nothing.
+        let answers = Answers::by_name(again.folder(), TS);
+        assert_eq!(again.with_answers(&answers).tiles, first.tiles);
+    }
+
+    #[test]
+    fn a_change_moves_nothing_that_was_there() {
+        let project = Project::new("change", TS, &SHOP);
+        let before = positions(&project.search(&project.open()));
+
+        project.write("total.ts", "function total() { return price() + tax(); }");
+        project.write("tax.ts", "function tax() { return 2; }");
+        let changed = project.open();
+        assert_eq!(changed.outdated(), TS);
+        // What the other files refer to is known, as far as it is still there.
+        let total = "typescript:shop:`total.ts`/".to_string();
+        assert_eq!(wires(&changed), [("typescript:shop:`main.ts`/".into(), total, 1)]);
+
+        for map in [&changed, &project.search(&changed), &project.open()] {
+            let after = positions(map);
+            for (key, at) in before.iter().filter(|(key, _)| !key.contains("print")) {
+                assert_eq!(after.get(key), Some(at), "{key} has moved");
+            }
+        }
+        // Nothing but places is left of the past.
+        let (kept, fresh) = (project.open(), project.map(&Saved::default()));
+        let fresh = fresh.with_answers(&Answers::by_name(fresh.folder(), TS));
+        assert_eq!(kept.outdated(), []);
+        assert_eq!(wires(&kept), wires(&fresh));
+        assert_eq!(kept.health(), fresh.health());
+    }
+
+    #[test]
+    fn anything_that_may_change_the_answers_leads_to_a_new_search() {
+        let project = Project::new("setup", TS, &SHOP);
+        let settle = || drop(project.search(&project.open()));
+        settle();
+        project.write("README.md", "Hello");
+        assert_eq!(project.open().outdated(), []);
+
+        let changes: [(&str, &str); 6] = [
+            ("package.json", r#"{ "name": "shop", "type": "module" }"#),
+            ("tsconfig.json", "{}"),
+            ("node_modules/.package-lock.json", "{}"),
+            ("node_modules/react/package.json", "{}"),
+            ("more.ts", ""),
+            ("price.ts", "function price() { return 2; }"),
+        ];
+        for (file, text) in changes {
+            project.write(file, text);
+            assert_eq!(project.open().outdated(), TS, "{file}");
+            settle();
+            assert_eq!(project.open().outdated(), [], "{file}");
+        }
+        project.remove("more.ts");
+        assert_eq!(project.open().outdated(), TS, "a file is gone");
+    }
+
+    #[test]
+    fn only_the_language_that_has_changed_is_searched() {
+        let mut files = SHOP.to_vec();
+        files.push(("Api/Api.csproj", "<Project />"));
+        files.push(("Api/Order.cs", "class Order { void Add() { Check(); } void Check() {} }"));
+        let project = Project::new("languages", BOTH, &files);
+        assert_eq!(project.open().outdated(), BOTH);
+        let all = wires(&project.search(&project.open()));
+        assert_eq!(all.len(), 3);
+
+        project.write("Directory.Build.props", "<Project />");
+        let changed = project.open();
+        assert_eq!(changed.outdated(), [LangId::CSharp]);
+        assert_eq!(wires(&changed), all, "the old ones, until there are new ones");
+        assert_eq!(wires(&project.search(&changed)), all);
+    }
+
+    #[test]
+    fn if_a_server_fails_what_is_known_stays() {
+        let mut files = SHOP.to_vec();
+        files.push(("Api/Api.csproj", "<Project />"));
+        files.push(("Api/Order.cs", "class Order { void Add() { Check(); } void Check() {} }"));
+        let project = Project::new("fails", BOTH, &files);
+        let fail = |map: &Map| {
+            let mut answers = Answers::by_name(map.folder(), TS);
+            answers.failures.push((LangId::CSharp, crate::ResolveError::NoProject));
+            let map = map.with_answers(&answers);
+            project.store().save(&map.saved()).unwrap();
+            map
+        };
+
+        // Without wires, the places of C# blocks are not worth keeping. All others are.
+        let failed = fail(&project.open());
+        assert!(failed.health().warnings[0].starts_with("There are no wires for C#"));
+        let places = |map: &Map| -> BTreeMap<String, bool> {
+            let blocks = map.saved().blocks.into_iter().skip(1);
+            blocks.map(|block| (block.key, block.place.is_some())).collect()
+        };
+        assert!(places(&failed).iter().all(|(key, placed)| *placed == key.starts_with("types")));
+        assert_eq!(project.open().outdated(), [LangId::CSharp]);
+
+        // The second time, there are some.
+        let worked = project.search(&project.open());
+        assert!(places(&worked).values().all(|placed| *placed));
+        let failed = fail(&worked);
+        assert!(failed.health().warnings[0].starts_with("The wires for C# may be out of date"));
+        assert_eq!(failed.tiles, worked.tiles);
+    }
+
+    #[test]
+    fn blocks_get_their_place_back_when_they_return() {
+        let project = Project::new("branches", TS, &SHOP);
+        let before = positions(&project.search(&project.open()));
+        project.remove("price.ts");
+        project.write("total.ts", "");
+        assert_eq!(positions(&project.search(&project.open())).len(), before.len() - 4);
+        // In the meantime, others come and go as well.
+        project.write("later.ts", "function later() { total(); }");
+        project.search(&project.open());
+        project.remove("later.ts");
+        for (file, text) in SHOP {
+            project.write(file, text);
+        }
+        assert_eq!(positions(&project.search(&project.open())), before);
+    }
+
+    #[test]
+    fn places_of_missing_blocks_are_forgotten_in_the_end() {
+        let project = Project::new("forgotten", TS, &SHOP);
+        project.search(&project.open());
+        project.remove("price.ts");
+        let saved = project.search(&project.open()).saved();
+        let gone = |saved: &Saved| saved.blocks.iter().filter(|block| block.gone.is_some()).count();
+        assert_eq!(gone(&saved), 2, "the file and its function");
+        for (days, left) in [(80, 2), (100, 0)] {
+            let mut later = saved.clone();
+            later.blocks.iter_mut().for_each(|block| block.gone = block.gone.map(|day| day - days));
+            assert_eq!(gone(&project.map(&later).saved()), left, "after {days} days");
+        }
+    }
+
+    /// A package with a single folder is shown without that folder around the files.
+    #[test]
+    fn files_stay_where_they_are_when_their_folder_appears() {
+        let inside = SHOP.map(|(file, text)| match file {
+            "package.json" => (file.to_owned(), text),
+            _ => (format!("src/{file}"), text),
+        });
+        let inside = inside.each_ref().map(|(file, text)| (file.as_str(), *text));
+        let project = Project::new("folder", TS, &inside);
+        project.search(&project.open());
+        // From here on, a new layout would be a different one.
+        project.write("src/total.ts", "function total() { return tax(); } function print() {}");
+        project.write("src/tax.ts", "function tax() { return price(); }");
+        let grown = project.search(&project.open());
+        let before = positions(&grown);
+        assert_ne!(before, positions(&grown.tidied(&[NodeId(1)])));
+        assert!(!before.contains_key("typescript:shop:src/"));
+
+        project.write("scripts/build.ts", "function build() {}");
+        let changed = positions(&project.search(&project.open()));
+        assert!(changed.contains_key("typescript:shop:src/"));
+        assert!(before.iter().skip(1).all(|(key, at)| changed.get(key) == Some(at)));
+
+        project.remove("scripts/build.ts");
+        assert_eq!(positions(&project.search(&project.open())), before);
+    }
+
+    /// Two rows of functions, each of which calls the one opposite. Later, each calls the one at the
+    /// other end.
+    #[test]
+    fn a_map_can_be_tidied_up() {
+        const COUNT: usize = 12;
+        let text = |to: fn(usize) -> usize| -> String {
+            let calls = (0..COUNT).map(|i| format!("function a{i}() {{ b{}(); }}\n", to(i)));
+            calls.chain((0..COUNT).map(|i| format!("function b{i}() {{}}\n"))).collect()
+        };
+        let project = Project::new("tidy", TS, &[("rows.ts", &text(|i| i))]);
+        let straight = project.search(&project.open());
+        assert_eq!(straight.untidy(), []);
+        project.write("rows.ts", &text(|i| COUNT - 1 - i));
+        let crossed = project.search(&project.open());
+        let untidy = crossed.untidy();
+        assert_eq!(untidy.len(), 1);
+
+        let tidied = crossed.tidied(&untidy);
+        assert_eq!(tidied.untidy(), []);
+        assert_eq!(wires(&tidied), wires(&crossed));
+        project.store().save(&tidied.saved()).unwrap();
+        assert_eq!(project.open().tiles, tidied.tiles);
+    }
+}

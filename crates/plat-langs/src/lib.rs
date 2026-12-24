@@ -7,7 +7,8 @@ mod csharp;
 mod vue;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use futures_util::future::try_join_all;
@@ -17,7 +18,7 @@ use plat_syntax::Decl;
 use serde::Deserialize;
 use serde_json::json;
 
-pub use csharp::roslyn_program;
+pub use csharp::{BUILD_FILES, is_build_file, roslyn_program};
 pub use vue::{VueMapper, is_tsconfig};
 
 /// How to run the server for a language, given its executable.
@@ -64,6 +65,23 @@ fn typescript() -> Settings {
     }
 }
 
+/// What a server's answers depend on besides the workspace and its settings: its version, and what
+/// is installed on this computer.
+pub fn environment(lang: LangId, program: &Path) -> Vec<String> {
+    let read = |file: Option<PathBuf>| file.and_then(|file| fs::read_to_string(file).ok());
+    match lang {
+        LangId::TypeScript => {
+            let package = program.parent().and_then(Path::parent);
+            Vec::from_iter(read(package.map(|package| package.join("package.json"))))
+        }
+        LangId::CSharp => {
+            let version = read(Some(program.with_extension("deps.json")));
+            version.into_iter().chain(csharp::sdks()).collect()
+        }
+        LangId::Rust | LangId::Python => vec![],
+    }
+}
+
 /// Shows a server the files of its workspace, as they are on disk. For C#, also the project files
 /// that say how they belong together.
 ///
@@ -102,14 +120,20 @@ pub fn may_lead_inside(lang: LangId, kind: RefKind, token: &str, names: &HashSet
     lang != LangId::CSharp || csharp::may_lead_inside(kind, token, names)
 }
 
-/// Why a language has no wires at all, in whole sentences.
-pub fn explain_failure(lang: LangId, error: &str) -> String {
+/// Why a language has no wires, or only those of an earlier search. In whole sentences.
+pub fn explain_failure(lang: LangId, error: &str, has_earlier: bool) -> String {
+    let what = if has_earlier {
+        format!("The wires for {} may be out of date", lang.title())
+    } else {
+        format!("There are no wires for {}", lang.title())
+    };
     if lang == LangId::CSharp && error.contains("You must install") {
-        return "There are no wires for C#: its language server needs the .NET 10 runtime, which \
-                is not installed. You can get it from https://dotnet.microsoft.com/download."
-            .into();
+        return format!(
+            "{what}: its language server needs the .NET 10 runtime, which is not installed. You \
+             can get it from https://dotnet.microsoft.com/download."
+        );
     }
-    format!("There are no wires for {}: {error}.", lang.title())
+    format!("{what}: {error}.")
 }
 
 /// What the user should know about the problems that a server has reported, in whole sentences.

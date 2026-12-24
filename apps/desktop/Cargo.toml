@@ -16,6 +16,7 @@ camino.workspace = true
 plat-engine.workspace = true
 plat-langs.workspace = true
 plat-model.workspace = true
+plat-store.workspace = true
 plat-syntax.workspace = true
 serde.workspace = true
 serde_json.workspace = true

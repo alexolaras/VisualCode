@@ -1,6 +1,9 @@
 //! C# through Roslyn's language server.
 
 use std::collections::{BTreeMap, HashSet};
+use std::env::consts::EXE_SUFFIX;
+use std::path::PathBuf;
+use std::{env, fs};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use plat_lsp::{Client, Readiness, RelPath, Settings};
@@ -35,7 +38,39 @@ pub(crate) fn settings() -> Settings {
 /// Its package also has a program with a shorter name, but that one only starts this one and
 /// passes everything on.
 pub fn roslyn_program(folder: &Utf8Path) -> Utf8PathBuf {
-    folder.join(format!("Microsoft.CodeAnalysis.LanguageServer{}", std::env::consts::EXE_SUFFIX))
+    folder.join(format!("Microsoft.CodeAnalysis.LanguageServer{EXE_SUFFIX}"))
+}
+
+/// Files that apply to all projects in the folder they are in, however deep inside.
+pub const BUILD_FILES: [&str; 5] = [
+    "Directory.Build.props",
+    "Directory.Build.targets",
+    "Directory.Packages.props",
+    "global.json",
+    "nuget.config",
+];
+
+/// Whether a file has a say in how C# projects are built, without being one itself.
+pub fn is_build_file(name: &str) -> bool {
+    BUILD_FILES.iter().chain(&["packages.config"]).any(|other| name.eq_ignore_ascii_case(other))
+        || name.ends_with(".props")
+        || name.ends_with(".targets")
+}
+
+/// The versions of the .NET SDK on this computer. Without the right one, projects do not load.
+pub(crate) fn sdks() -> Vec<String> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    // On Linux, the one on the path is often a link to the real one.
+    let real = |folder: PathBuf| fs::canonicalize(folder.join(format!("dotnet{EXE_SUFFIX}"))).ok();
+    let on_path = env::split_paths(&path).find_map(real);
+    let on_path = on_path.and_then(|program| Some(program.parent()?.to_owned()));
+    let homes = env::var_os("DOTNET_ROOT").map(PathBuf::from).into_iter().chain(on_path);
+    let inside = homes.filter_map(|home| fs::read_dir(home.join("sdk")).ok()).flatten().flatten();
+    let mut sdks: Vec<String> =
+        inside.map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+    sdks.sort_unstable();
+    sdks.dedup();
+    sdks
 }
 
 /// Has the server load these projects.
@@ -69,6 +104,9 @@ pub(crate) fn explain(problems: &[String]) -> Vec<String> {
             failed.entry(reason(details)).or_default().push(name(project));
         }
     }
+    // The server loads several at once, so the order in which it reports them varies.
+    lacking.sort_unstable();
+    failed.values_mut().for_each(|projects| projects.sort_unstable());
     let failed = failed.iter().map(|(reason, projects)| {
         format!("{} could not be loaded, so wires are missing: {reason}.", all(projects))
     });
@@ -124,7 +162,7 @@ mod tests {
                    C:\\Shop\\global.json\n";
         let none = "Exception thrown: Detailed error: No .NET SDKs were found.\n\nDownload a .NET";
         let broken = "The project file could not be loaded. The start tag does not match.";
-        let problems = [
+        let mut problems = [
             format!("Error while loading C:\\Shop\\Core\\Core.csproj: {sdk}"),
             format!("Error while loading C:\\Shop\\App\\App.csproj: {sdk}"),
             format!("Error while loading /shop/Tool.csproj: {none}"),
@@ -136,12 +174,14 @@ mod tests {
         let expected = [
             "Old could not be loaded, so wires are missing: The project file could not be loaded. \
              The start tag does not match.",
-            "Core and one other project could not be loaded, so wires are missing: `global.json` \
+            "App and one other project could not be loaded, so wires are missing: `global.json` \
              asks for the .NET SDK 8.0.100, which is not installed.",
             "Tool could not be loaded, so wires are missing: there is no .NET SDK on this computer.",
-            "Packages of Web and 2 other projects are not installed, so wires may be missing. Run \
+            "Packages of Jobs and 2 other projects are not installed, so wires may be missing. Run \
              `dotnet restore`.",
         ];
         assert_eq!(explain(&problems), expected);
+        problems.reverse();
+        assert_eq!(explain(&problems), expected, "the order says nothing");
     }
 }

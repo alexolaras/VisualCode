@@ -1,5 +1,6 @@
-//! Opens the real window and measures how evenly it draws.
+//! Opens the real window and measures how evenly it draws, and how fast it opens a folder again.
 
+use std::fs;
 use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -15,6 +16,9 @@ use crate::tools::{npm, run as run_program, servers};
 /// Sixty frames a second. Displays are never exactly on time, hence the tolerance.
 const BUDGET_MS: f64 = 16.7;
 const TOLERANCE: f64 = 1.03;
+
+/// How long it may take until a map that was saved is there again, with its wires.
+const REOPEN_MS: f64 = 1000.0;
 
 /// The repository to look at.
 const ON_THE_MAP: &str = "excalidraw";
@@ -34,7 +38,12 @@ pub fn run() -> Result<()> {
     println!("measuring, please leave the window open");
     let program =
         root.join("target/release/plat-desktop").with_extension(std::env::consts::EXE_EXTENSION);
-    let report = measure(&program, &repo.path())?;
+    // Apart from the maps of whoever runs this, and empty, so that the first one is a new map.
+    let data = root.join("target/frames");
+    if data.exists() {
+        fs::remove_dir_all(&data)?;
+    }
+    let report = measure(&program, &repo.path(), &data)?;
 
     let number = |value: &Value, name: &str| {
         value[name].as_f64().with_context(|| format!("no {name} in the report"))
@@ -76,14 +85,19 @@ pub fn run() -> Result<()> {
         "95% of frames should take at most {BUDGET_MS} ms: {}",
         slow.join(", ")
     );
+    let again = measure(&program, &repo.path(), &data)?;
+    let reopened = number(&again, "wiresMs")?;
+    println!("opened again, with {} wires after {:.2} s", again["wires"], reopened / 1000.0);
+    ensure!(again["wires"] == report["wires"], "some wires were lost");
+    ensure!(reopened <= REOPEN_MS, "this should take at most {:.0} s", REOPEN_MS / 1000.0);
     println!("pass");
     Ok(())
 }
 
-fn measure(program: &Path, folder: &Path) -> Result<Value> {
+fn measure(program: &Path, folder: &Path, data: &Path) -> Result<Value> {
     let mut window = Command::new(program)
-        .args(["--check-frames", "--trust"])
-        .arg(folder)
+        .args(["--check-frames", "--trust", "--data"])
+        .args([data, folder])
         // Chromium slows down windows that are covered by others.
         .env(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",

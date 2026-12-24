@@ -286,12 +286,15 @@ mod tests {
             let edges: Vec<_> = edges.into_iter().collect();
             let mut graph = two_layers(7, 7, &edges);
             let before = graph.crossings(&graph.places());
+            // One of the searches starts from the given order. The others may end up with more.
+            let mut least = usize::MAX;
             for order in graph.good_orders() {
                 graph.layers = order;
-                prop_assert!(graph.crossings(&graph.places()) <= before);
+                least = least.min(graph.crossings(&graph.places()));
                 graph.layers.iter_mut().for_each(|layer| layer.sort_unstable());
                 prop_assert_eq!(&graph.layers, &[(0..7).collect::<Vec<_>>(), (7..14).collect()], "same vertices");
             }
+            prop_assert!(least <= before);
         }
     }
 

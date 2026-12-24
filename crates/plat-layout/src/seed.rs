@@ -1,10 +1,10 @@
 use crate::coordinates::{BLOCK_GAP, Column};
 use crate::ordering::Layered;
 use crate::quality::{crossings, wire_length};
-use crate::{GRID, Point, Size, cycles, layering};
+use crate::{GRID, Point, Size, cycles, layering, up_to_grid};
 
 /// Room between columns for wires to change height.
-const COLUMN_GAP: i32 = 64;
+pub(crate) const COLUMN_GAP: i32 = 64;
 /// How much wider than high a scope should be, in tenths.
 const ASPECT: i64 = 16;
 /// Groups up to this many blocks are cheap enough to try more ways.
@@ -14,7 +14,7 @@ const SMALL: usize = 40;
 pub struct Layout {
     pub positions: Vec<Point>,
     pub size: Size,
-    /// The wires that lead backwards. Each of them is part of a cycle.
+    /// The wires that lead backwards. In a new layout, each of them is part of a cycle.
     pub backward: Vec<(usize, usize)>,
 }
 
@@ -73,10 +73,6 @@ pub fn seed(blocks: &[Size], wires: &[(usize, usize)]) -> Layout {
 /// The room that boxes need, with the gaps around them.
 fn area(sizes: impl Iterator<Item = Size>) -> i64 {
     sizes.map(|size| i64::from(size.width + COLUMN_GAP) * i64::from(size.height + BLOCK_GAP)).sum()
-}
-
-fn up_to_grid(length: i32) -> i32 {
-    (length + GRID - 1).div_euclid(GRID) * GRID
 }
 
 /// Splits the blocks into groups joined by wires, and those without any wire.

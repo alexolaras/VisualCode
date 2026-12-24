@@ -17,3 +17,4 @@ To change one, add a new page that replaces it. Do not rewrite the old one.
 | [0010](0010-vue-through-content-mappers.md) | Vue through TypeScript's content mappers |
 | [0011](0011-what-a-typescript-map-is-made-of.md) | What a TypeScript map is made of |
 | [0012](0012-what-a-csharp-map-is-made-of.md) | What a C# map is made of |
+| [0013](0013-what-is-saved-about-a-folder.md) | What is saved about a folder, and when it is used again |

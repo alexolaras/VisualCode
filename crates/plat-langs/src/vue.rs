@@ -1,3 +1,5 @@
+use std::fs;
+
 use camino::{Utf8Path, Utf8PathBuf};
 use plat_lsp::ServerSpec;
 use serde_json::json;
@@ -16,6 +18,11 @@ pub struct VueMapper {
 impl VueMapper {
     pub fn new(packages: Utf8PathBuf) -> Self {
         VueMapper { packages }
+    }
+
+    /// Its own description of itself, which says what version it is.
+    pub fn version(&self) -> Option<String> {
+        fs::read_to_string(self.packages.join("@vue/content-mapper/package.json")).ok()
     }
 
     /// Only for workspaces the user has trusted, like the server itself.

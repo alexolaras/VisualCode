@@ -1,8 +1,9 @@
-use plat_layout::{GRID, Layout, Size, seed};
+use plat_layout::quality::crossings;
+use plat_layout::{GRID, Layout, Point, Size, anchored, seed};
 use plat_model::{Node, NodeId, NodeKind, Tile, TileBlock, TileWire};
 use rayon::prelude::*;
 
-use crate::{Graph, Wires};
+use crate::{Graph, Places, Wires};
 
 /// How a block looks. `ui/src/map/palette.ts` has a color for each, in the same order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,13 +33,34 @@ impl BlockStyle {
 
 /// Places all blocks and returns one tile per container, each before those inside it.
 ///
-/// Every scope is laid out on its own and then scaled to fit its container. So what happens in
-/// one scope never moves a block in another, unless the container changes its size.
-pub fn scene(graph: &Graph, wires: &Wires) -> Vec<Tile> {
+/// Blocks that have a place already keep it, and new ones are put around them. Every scope is laid
+/// out on its own and then scaled to fit its container. So what happens in one scope never moves a
+/// block in another, unless the container changes its size.
+pub fn scene(graph: &Graph, wires: &Wires, places: &Places) -> Vec<Tile> {
     let mut tiles = Vec::new();
-    Scope::place(graph, wires, NodeId::WORKSPACE).pack(graph, wires, None, &mut tiles);
+    Scope::place(graph, wires, places, NodeId::WORKSPACE).pack(graph, wires, None, &mut tiles);
     tiles
 }
+
+/// The containers whose contents would be much easier to read if they were laid out anew. That
+/// happens over time, because blocks keep their places while the code around them changes.
+pub(crate) fn untidy(tiles: &[Tile]) -> Vec<NodeId> {
+    let is_untidy = |tile: &&Tile| {
+        let size = |block: &TileBlock| Size { width: block.width, height: block.height };
+        let sizes: Vec<Size> = tile.blocks.iter().map(size).collect();
+        let at = |block: &TileBlock| Point { x: block.x, y: block.y };
+        let positions: Vec<Point> = tile.blocks.iter().map(at).collect();
+        let ends: Vec<_> =
+            tile.wires.iter().map(|wire| (wire.from as usize, wire.to as usize)).collect();
+        let now = crossings(&sizes, &positions, &ends);
+        // Nobody minds a few.
+        now > TIDY && now > TIDY + 2 * crossings(&sizes, &seed(&sizes, &ends).positions, &ends)
+    };
+    tiles.par_iter().filter(is_untidy).map(|tile| tile.id).collect()
+}
+
+/// This many crossings are fine in any scope.
+const TIDY: usize = 10;
 
 /// A container with its contents in place.
 struct Scope {
@@ -58,13 +80,13 @@ struct Inset {
 }
 
 impl Scope {
-    fn place(graph: &Graph, wires: &Wires, id: NodeId) -> Scope {
+    fn place(graph: &Graph, wires: &Wires, places: &Places, id: NodeId) -> Scope {
         let children = graph.children(id);
         let contents: Vec<Option<Scope>> = children
             .par_iter()
             .map(|&child| {
                 let full = !graph.children(child).is_empty();
-                full.then(|| Scope::place(graph, wires, child))
+                full.then(|| Scope::place(graph, wires, places, child))
             })
             .collect();
         let frame = |(&child, contents): (&NodeId, &Option<Scope>)| match contents {
@@ -76,12 +98,13 @@ impl Scope {
         let ends: Vec<(usize, usize)> = tile_wires(graph, wires, id)
             .map(|wire| (wire.from as usize, wire.to as usize))
             .collect();
-        Scope { id, layout: seed(&sizes, &ends), frames, contents }
+        let layout = anchored(&sizes, &places.of(children), &ends);
+        Scope { id, layout, frames, contents }
     }
 
     fn pack(self, graph: &Graph, wires: &Wires, inset: Option<Inset>, out: &mut Vec<Tile>) {
         let Scope { id, frames, layout, contents } = self;
-        let block = |((&id, frame), at): ((&NodeId, &Frame), &plat_layout::Point)| {
+        let block = |((&id, frame), at): ((&NodeId, &Frame), &Point)| {
             let node = graph.node(id);
             TileBlock {
                 x: at.x,

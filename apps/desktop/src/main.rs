@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_dialog::DialogExt as _;
 use ts_rs::TS;
 
-use crate::project::Current;
+use crate::project::{Current, Maps};
 use crate::trust::Trust;
 
 /// How the program was started.
@@ -29,15 +29,19 @@ struct Launch {
     /// Trust the folder, but only this time.
     #[serde(skip)]
     trust: bool,
+    /// Keep maps and settings here instead of in the user's own folders.
+    #[serde(skip)]
+    data: Option<PathBuf>,
 }
 
 impl Launch {
-    fn new(arguments: impl Iterator<Item = String>) -> Launch {
+    fn new(mut arguments: impl Iterator<Item = String>) -> Launch {
         let mut launch = Launch::default();
-        for argument in arguments {
+        while let Some(argument) = arguments.next() {
             match argument.as_str() {
                 "--check-frames" => launch.check_frames = true,
                 "--trust" => launch.trust = true,
+                "--data" => launch.data = arguments.next().map(PathBuf::from),
                 _ => launch.folder = Some(argument),
             }
         }
@@ -58,12 +62,18 @@ fn choose_folder(app: AppHandle) -> Option<PathBuf> {
 
 fn main() {
     let started = Launch::new(std::env::args().skip(1));
+    project::prepare();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let trusted = app.path().app_config_dir()?.join("trusted-folders.json");
+            let (settings, data) = match &started.data {
+                Some(folder) => (folder.clone(), folder.clone()),
+                None => (app.path().app_config_dir()?, app.path().app_local_data_dir()?),
+            };
+            let trusted = settings.join("trusted-folders.json");
             let this_time = started.folder.as_ref().filter(|_| started.trust);
             app.manage(Trust::load(trusted, this_time.map(PathBuf::from)));
+            app.manage(Maps(data.join("maps")));
             app.manage(Current::default());
             app.manage(started);
             Ok(())
@@ -74,6 +84,9 @@ fn main() {
             project::open_folder,
             project::trust_folder,
             project::draw_wires,
+            project::count_untidy,
+            project::tidy_up,
+            project::undo_tidy_up,
             frame_check::finish_frame_check,
         ])
         .run(tauri::generate_context!())

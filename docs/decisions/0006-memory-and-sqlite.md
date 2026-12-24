@@ -1,6 +1,6 @@
 # 6. The graph lives in memory, with SQLite on disk
 
-Accepted, December 2026. Not built yet.
+Accepted, December 2026. Built, except that facts are not stored: see [0013](0013-what-is-saved-about-a-folder.md).
 
 ## Decision
 

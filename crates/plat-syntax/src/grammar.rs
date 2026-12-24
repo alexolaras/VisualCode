@@ -53,6 +53,11 @@ impl Grammar {
         }
     }
 
+    /// Loads the grammar now instead of on first use. That takes up to a third of a second.
+    pub fn prepare(self) {
+        self.syntax();
+    }
+
     /// What tree-sitter needs to read it. `None` for Vue.
     pub(crate) fn syntax(self) -> Option<&'static Syntax> {
         const ECMA: &str = include_str!("../queries/ecma.scm");

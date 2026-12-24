@@ -18,6 +18,8 @@ pub enum LangId {
 }
 
 impl LangId {
+    pub const ALL: [LangId; 4] = [LangId::Rust, LangId::TypeScript, LangId::Python, LangId::CSharp];
+
     pub fn as_str(self) -> &'static str {
         match self {
             LangId::Rust => "rust",
@@ -134,7 +136,7 @@ impl FromStr for SymbolKey {
 
     fn from_str(text: &str) -> Result<Self, ParseKeyError> {
         let mut parser = Parser { text, at: 0 };
-        let lang = [LangId::Rust, LangId::TypeScript, LangId::Python, LangId::CSharp]
+        let lang = LangId::ALL
             .into_iter()
             .find(|lang| parser.eat(lang.as_str()))
             .ok_or(parser.expected("a language"))?;

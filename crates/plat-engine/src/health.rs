@@ -2,10 +2,9 @@ use std::collections::HashMap;
 
 use camino::Utf8Path;
 use plat_langs::{explain, explain_failure};
-use plat_lsp::Answer;
 
 use crate::packages::packages;
-use crate::{Answers, Folder, Omission};
+use crate::{Folder, Links, Omission};
 
 /// How far the map can be trusted, and what would make it better.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -20,28 +19,20 @@ pub struct Health {
 }
 
 impl Health {
-    /// `answers` is `None` as long as no server was asked.
-    pub fn check(folder: &Folder, answers: Option<&Answers>) -> Health {
-        let mut health = Health::default();
-        if let Some(answers) = answers {
-            let sources = folder.sources.values();
-            health.references = sources.map(|source| source.facts.sites.len()).sum();
-            for answer in answers.by_file().flat_map(|(_, answers)| answers) {
-                health.resolved += usize::from(matches!(answer, None | Some(Answer::Found(_))));
-                health.failed += usize::from(matches!(answer, Some(Answer::Failed(_))));
-            }
-            for (lang, error) in &answers.failures {
-                health.warnings.push(explain_failure(*lang, &error.to_string()));
-            }
-            for (lang, problems) in &answers.problems {
-                health.warnings.extend(explain(*lang, problems));
-            }
-            if health.failed > 0 {
-                let failed = health.failed;
-                health.warnings.push(format!(
-                    "{failed} references could not be looked up. Their wires are missing."
-                ));
-            }
+    pub fn check(folder: &Folder, links: &Links) -> Health {
+        let references = folder.sources.values().map(|source| source.facts.sites.len()).sum();
+        let (resolved, failed) = links.counts();
+        let mut health = Health { references, resolved, failed, warnings: vec![] };
+        for (lang, error, has_earlier) in links.failures() {
+            health.warnings.push(explain_failure(lang, error, has_earlier));
+        }
+        for (lang, problems) in links.problems() {
+            health.warnings.extend(explain(lang, problems));
+        }
+        if failed > 0 {
+            health.warnings.push(format!(
+                "{failed} references could not be looked up. Their wires are missing."
+            ));
         }
         health.warnings.extend(not_installed(folder));
         health.warnings.extend(omitted(folder));

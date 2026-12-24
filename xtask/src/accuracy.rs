@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, ensure};
-use plat_engine::{Folder, Graph, LanguageServer, Progress};
+use plat_engine::{Folder, Graph, LanguageServer, Links, Places, Progress};
 use plat_lsp::{Answer, Joined, Location, Place, RelPath, join};
 use plat_model::{LangId, RefKind, Span};
 use plat_syntax::SourceFile;
@@ -94,9 +94,10 @@ async fn check(repo: &Repo) -> Result<bool> {
 
     let started = Instant::now();
     let graph = Graph::new(&folder);
-    let references = plat_engine::references(&folder, &graph, &answers);
+    let links = Links::new(&folder, &graph, &answers);
+    let references = plat_engine::references(&folder, &graph, &links);
     let wires = plat_engine::wires(&graph, &references);
-    let tiles = plat_engine::scene(&graph, &wires);
+    let tiles = plat_engine::scene(&graph, &wires, &Places::default());
     println!(
         "  {} references between {} blocks, drawn as {} wires in {} scopes, placed in {:.2?}",
         references.len(),
