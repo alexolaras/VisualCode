@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
-use plat_langs::{VueMapper, typescript_program};
+use plat_engine::Folder;
+use plat_langs::{VueMapper, roslyn_program, typescript_program};
 use plat_model::LangId;
 
 use crate::tools::{self, dotnet, dotnet_tool, name_and_version, node_modules, run};
@@ -27,7 +28,7 @@ struct Linked {
     packages: &'static str,
 }
 
-pub const REPOS: [Repo; 4] = [
+pub const REPOS: [Repo; 5] = [
     Repo {
         name: "ripgrep",
         lang: LangId::Rust,
@@ -61,6 +62,15 @@ pub const REPOS: [Repo; 4] = [
         linked: None,
         vue: None,
     },
+    Repo {
+        name: "kavita",
+        lang: LangId::CSharp,
+        url: "https://github.com/Kareadita/Kavita",
+        // Release 0.9.2.
+        commit: "4eac603f61e17a9813dd26f0b5bdd5f519a1bd52",
+        linked: None,
+        vue: None,
+    },
 ];
 
 impl Repo {
@@ -71,14 +81,16 @@ impl Repo {
     pub fn server(&self) -> Result<PathBuf> {
         match self.lang {
             LangId::Rust => tools::rust_analyzer(),
-            LangId::TypeScript => Ok(typescript_program(&tools::servers()?).into()),
+            LangId::TypeScript => {
+                Ok(typescript_program(&tools::servers()?.join("node_modules")).into())
+            }
             LangId::Python => bail!("no Python repository yet"),
-            LangId::CSharp => Ok(dotnet_tool(tools::ROSLYN)),
+            LangId::CSharp => Ok(roslyn_program(&tools::servers()?.join("roslyn")).into()),
         }
     }
 
     pub fn vue_mapper(&self) -> Result<Option<VueMapper>> {
-        self.vue.map(|_| Ok(VueMapper::new(tools::servers()?))).transpose()
+        self.vue.map(|_| Ok(VueMapper::new(tools::servers()?.join("node_modules")))).transpose()
     }
 
     /// The SCIP index: where an independent run says each reference leads. `None` for Vue, which
@@ -124,14 +136,30 @@ pub fn prepare(repo: &Repo) -> Result<()> {
             tools::install_npm(&[tools::SCIP_TYPESCRIPT])?;
         }
         LangId::CSharp => {
-            tools::install_dotnet_tool(tools::ROSLYN)?;
+            tools::servers()?;
             tools::install_dotnet_tool(tools::SCIP_DOTNET)?;
-            // Known holes in packages are not what we are here to check.
-            let restore = ["restore", "--verbosity=quiet", "-p:NuGetAudit=false"];
-            run(dotnet().args(restore).current_dir(repo.path()))?;
+            restore(repo)?;
         }
     }
     index(repo).with_context(|| format!("cannot index {}", repo.name))
+}
+
+/// Installs the packages of all C# projects, also of those that are not part of the solution.
+fn restore(repo: &Repo) -> Result<()> {
+    let restore = |what: &Path| {
+        // Known holes in packages are not what we are here to check.
+        let options = ["--verbosity=quiet", "-p:NuGetAudit=false"];
+        run(dotnet().arg("restore").arg(what).args(options).current_dir(repo.path()))
+    };
+    restore(&repo.path())?;
+    let folder = Folder::read(&repo.path(), &[])?;
+    for project in folder.projects.keys() {
+        let project = repo.path().join(project.as_str());
+        if !project.with_file_name("obj").join("project.assets.json").exists() {
+            restore(&project)?;
+        }
+    }
+    Ok(())
 }
 
 fn check_out(repo: &Repo) -> Result<()> {

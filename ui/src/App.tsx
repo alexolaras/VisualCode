@@ -28,7 +28,7 @@ export function App() {
     return (
       <main className="welcome">
         <h1>VisualCode</h1>
-        <p>A map of your code. It shows TypeScript, JavaScript and Vue so far.</p>
+        <p>A map of your code. It shows C#, TypeScript, JavaScript and Vue so far.</p>
         <button type="button" onClick={choose}>
           Open a folder
         </button>

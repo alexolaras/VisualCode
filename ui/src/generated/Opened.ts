@@ -5,6 +5,6 @@
  */
 export type Opened = { name: string, files: number, 
 /**
- * Whether a language server may look at it.
+ * Whether language servers may look at it.
  */
 trusted: boolean, warnings: Array<string>, };

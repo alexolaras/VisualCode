@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use camino::Utf8Path;
+use plat_langs::{explain, explain_failure};
 use plat_lsp::Answer;
 
 use crate::packages::packages;
@@ -10,9 +11,9 @@ use crate::{Answers, Folder, Omission};
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Health {
     pub references: usize,
-    /// References for which the server knows a target, on the map or outside.
+    /// References that are known to lead somewhere, on the map or outside.
     pub resolved: usize,
-    /// References the server did not manage to look up.
+    /// References that a server did not manage to look up.
     pub failed: usize,
     /// Whole sentences, the most important ones first.
     pub warnings: Vec<String>,
@@ -23,18 +24,22 @@ impl Health {
     pub fn check(folder: &Folder, answers: Option<&Answers>) -> Health {
         let mut health = Health::default();
         if let Some(answers) = answers {
+            let sources = folder.sources.values();
+            health.references = sources.map(|source| source.facts.sites.len()).sum();
             for answer in answers.by_file().flat_map(|(_, answers)| answers) {
-                health.references += 1;
-                health.resolved += usize::from(matches!(answer, Answer::Found(_)));
-                health.failed += usize::from(matches!(answer, Answer::Failed(_)));
+                health.resolved += usize::from(matches!(answer, None | Some(Answer::Found(_))));
+                health.failed += usize::from(matches!(answer, Some(Answer::Failed(_))));
             }
-            health.warnings.extend(
-                answers.warning.as_ref().map(|warning| format!("The language server: {warning}")),
-            );
+            for (lang, error) in &answers.failures {
+                health.warnings.push(explain_failure(*lang, &error.to_string()));
+            }
+            for (lang, problems) in &answers.problems {
+                health.warnings.extend(explain(*lang, problems));
+            }
             if health.failed > 0 {
                 let failed = health.failed;
                 health.warnings.push(format!(
-                    "The language server failed on {failed} references. Their wires are missing."
+                    "{failed} references could not be looked up. Their wires are missing."
                 ));
             }
         }

@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use plat_engine::{Folder, Graph, Health, Progress, Wires};
-use plat_langs::{VueMapper, typescript_program};
+use plat_engine::{Folder, Graph, Health, LanguageServer, Progress, Wires};
+use plat_langs::{VueMapper, roslyn_program, typescript_program};
 use plat_model::{LangId, Tile};
+use plat_syntax::Grammar;
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager as _, State};
@@ -16,7 +17,7 @@ use ts_rs::TS;
 use crate::trust::Trust;
 
 /// The languages the map can show so far. Vue belongs to TypeScript.
-const LANGUAGES: [LangId; 1] = [LangId::TypeScript];
+const LANGUAGES: [LangId; 2] = [LangId::TypeScript, LangId::CSharp];
 
 /// Messages this large are quick to send, and leave the view time to draw in between.
 const MESSAGE: usize = 256 * 1024;
@@ -40,7 +41,7 @@ struct Project {
 pub(crate) struct Opened {
     name: String,
     files: usize,
-    /// Whether a language server may look at it.
+    /// Whether language servers may look at it.
     trusted: bool,
     warnings: Vec<String>,
 }
@@ -54,7 +55,7 @@ pub(crate) struct Search {
     of: usize,
 }
 
-/// What the language server found out.
+/// What the language servers found out.
 #[derive(Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -114,7 +115,7 @@ pub(crate) fn trust_folder(
     trust.add(root).map_err(|error| format!("cannot remember this: {error}"))
 }
 
-/// Asks a language server where all references lead, and shows the map again with wires.
+/// Asks language servers where all references lead, and shows the map again with wires.
 /// `None` if another folder was opened in the meantime.
 #[tauri::command]
 pub(crate) async fn draw_wires(
@@ -130,11 +131,7 @@ pub(crate) async fn draw_wires(
         return Err("the folder is not trusted".into());
     }
     let mut round = current.start_round();
-    let packages = servers(&app)?;
-    let has_components = project.folder.sources.keys().any(|file| file.as_str().ends_with(".vue"));
-    let mapper = has_components.then(|| VueMapper::new(packages.clone()));
-    let program = typescript_program(&packages);
-    let spec = plat_langs::server(LangId::TypeScript, program.into());
+    let servers = servers(&app, &project.folder)?;
     let progress = |progress| {
         if let Progress::Resolved { done, of } = progress {
             // If the view is gone, nobody needs to know.
@@ -142,10 +139,8 @@ pub(crate) async fn draw_wires(
         }
     };
     let answers = tokio::select! {
-        answers = plat_engine::resolve(
-            &project.folder, LangId::TypeScript, spec, mapper.as_ref(), progress,
-        ) => answers.map_err(|error| error.to_string())?,
-        // Dropping the search also ends the server.
+        answers = plat_engine::resolve(&project.folder, &servers, progress) => answers,
+        // Dropping the search also ends the servers.
         _ = round.changed() => return Ok(None),
     };
     let draw = move || {
@@ -158,14 +153,26 @@ pub(crate) async fn draw_wires(
     tauri::async_runtime::spawn_blocking(draw).await.map_err(|error| error.to_string())?
 }
 
-/// The `node_modules` folder with the language servers that came with the program.
-fn servers(app: &AppHandle) -> Result<Utf8PathBuf, String> {
+/// The language servers for what is in a folder. They came with the program.
+fn servers(app: &AppHandle, folder: &Folder) -> Result<Vec<LanguageServer>, String> {
     let resources = app.path().resource_dir().map_err(|error| error.to_string())?;
-    let packages = without_prefix(&resources).join("servers").join("node_modules");
-    if !packages.is_dir() {
-        return Err(format!("the language servers are missing from {packages}"));
-    }
-    Ok(packages)
+    let installed = without_prefix(&resources).join("servers");
+    let packages = installed.join("node_modules");
+    let mut sources = folder.sources.values();
+    let has_components = sources.any(|source| source.grammar == Grammar::Vue);
+    let server = |&lang: &LangId| {
+        let is_used = folder.sources.values().any(|source| source.grammar.lang() == lang);
+        let (program, mapper) = match lang {
+            LangId::CSharp => (roslyn_program(&installed.join("roslyn")), None),
+            _ => {
+                let mapper = has_components.then(|| VueMapper::new(packages.clone()));
+                (typescript_program(&packages), mapper)
+            }
+        };
+        let spec = plat_langs::server(lang, program.into());
+        is_used.then_some(LanguageServer { lang, spec, mapper })
+    };
+    Ok(LANGUAGES.iter().filter_map(server).collect())
 }
 
 /// Windows marks some paths with `\\?\`. Node.js, which runs one of the servers, cannot use those.

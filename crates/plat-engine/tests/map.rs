@@ -1,4 +1,5 @@
-//! From a folder to a map, on `fixtures/repos/ts-mini`.
+//! From a folder to a map, on `ts-mini` and `csharp-mini` in `fixtures/repos`. The second one also
+//! has a web page in TypeScript.
 
 #![allow(clippy::unwrap_used)]
 
@@ -7,16 +8,62 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use plat_engine::{Folder, Graph, Health, Wires, references, resolve, scene, wires};
-use plat_langs::typescript_program;
+use camino::Utf8PathBuf;
+use plat_engine::{
+    Answers, Folder, Graph, Health, LanguageServer, Wires, references, resolve, scene, wires,
+};
+use plat_langs::{roslyn_program, typescript_program};
+use plat_lsp::{RelPath, ServerSpec};
 use plat_model::{LangId, NodeId};
 
 fn manifest(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
 }
 
-fn folder() -> Folder {
-    Folder::read(&manifest("fixtures/repos/ts-mini"), &[LangId::TypeScript]).unwrap()
+fn folder(name: &str) -> Folder {
+    read(&manifest("fixtures/repos").join(name))
+}
+
+fn read(path: &Path) -> Folder {
+    Folder::read(path, &[LangId::TypeScript, LangId::CSharp]).unwrap()
+}
+
+/// A copy of `csharp-mini`, because loading its projects leaves files behind.
+fn copy(name: &str) -> Folder {
+    let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&copy);
+    copy_folder(&manifest("fixtures/repos/csharp-mini"), &copy);
+    read(&copy)
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// How to run a server that `cargo xtask servers` has installed.
+fn spec(lang: LangId) -> ServerSpec {
+    let servers = manifest("servers").canonicalize().unwrap();
+    // Windows marks canonical paths with `\\?\`, which not every program understands.
+    let servers = servers.to_str().unwrap().trim_start_matches(r"\\?\");
+    let servers = Utf8PathBuf::from(servers);
+    let program = match lang {
+        LangId::CSharp => roslyn_program(&servers.join("roslyn")),
+        _ => typescript_program(&servers.join("node_modules")),
+    };
+    plat_langs::server(lang, program.into())
+}
+
+fn server(lang: LangId) -> LanguageServer {
+    LanguageServer { lang, spec: spec(lang), mapper: None }
 }
 
 /// Every block below its container, with how many lines it has and what else its key says.
@@ -28,7 +75,7 @@ fn outline(graph: &Graph) -> String {
         let name = format!("{:indent$}{}", "", node.name, indent = 2 * depth);
         writeln!(
             out,
-            "{name:<24}{:<20}{:>4}  {}",
+            "{name:<25} {:<20}{:>4}  {}",
             format!("{:?}", node.kind),
             node.lines,
             node.key
@@ -41,18 +88,39 @@ fn outline(graph: &Graph) -> String {
 
 #[test]
 fn packages_folders_files_and_declarations_become_blocks() {
-    insta::assert_snapshot!(outline(&Graph::new(&folder())));
+    insta::assert_snapshot!(outline(&Graph::new(&folder("ts-mini"))));
+}
+
+#[test]
+fn csharp_has_namespaces_instead_of_folders_and_files() {
+    insta::assert_snapshot!(outline(&Graph::new(&folder("csharp-mini"))));
 }
 
 #[test]
 fn says_what_is_missing() {
-    let health = Health::check(&folder(), None);
-    insta::assert_snapshot!(health.warnings.join("\n"));
+    let warnings = |name| Health::check(&folder(name), None).warnings.join("\n");
+    insta::assert_snapshot!(warnings("ts-mini"));
+    assert_eq!(warnings("csharp-mini"), "One file is not on the map: Razor is not supported yet.");
+}
+
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_text() {
+    // Visual Studio puts one at the start of many files. Servers do not count it.
+    let copy = copy("marked");
+    let root = copy.workspace.root();
+    for file in ["App/Program.cs", "web/package.json", "App/App.csproj"] {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        fs::write(root.join(file), format!("\u{feff}{text}")).unwrap();
+    }
+    let marked = read(root.as_std_path());
+    let program = RelPath::new("App/Program.cs");
+    assert_eq!(marked.sources[&program].text, copy.sources[&program].text);
+    assert_eq!(outline(&Graph::new(&marked)), outline(&Graph::new(&copy)));
 }
 
 #[test]
 fn contents_lie_inside_their_block_and_below_its_name() {
-    let folder = folder();
+    let folder = folder("ts-mini");
     let graph = Graph::new(&folder);
     let tiles = scene(&graph, &Wires::new());
     assert_eq!(tiles[0].blocks.len(), 5, "one for each package");
@@ -68,18 +136,10 @@ fn contents_lie_inside_their_block_and_below_its_name() {
     }
 }
 
-#[tokio::test]
-#[ignore = "needs `npm ci` in `servers`"]
-async fn wires_connect_blocks_of_the_same_scope() {
-    let folder = folder();
-    let packages = dunce(manifest("servers/node_modules"));
-    let program = typescript_program(&packages).into();
-    let spec = plat_langs::server(LangId::TypeScript, program);
-    let answers = resolve(&folder, LangId::TypeScript, spec, None, |_| {}).await.unwrap();
-    assert_eq!(answers.warning, None);
-
-    let graph = Graph::new(&folder);
-    let wires = wires(&graph, &references(&folder, &graph, &answers));
+/// The wires in each scope, as `scope: from -> to xcount`.
+fn list_wires(folder: &Folder, answers: &Answers) -> String {
+    let graph = Graph::new(folder);
+    let wires = wires(&graph, &references(folder, &graph, answers));
     let mut lines = Vec::new();
     for id in graph.ids() {
         for wire in wires.get(&id).into_iter().flatten() {
@@ -87,34 +147,68 @@ async fn wires_connect_blocks_of_the_same_scope() {
             lines.push(format!("{scope}: {from} -> {to} x{}", wire.count));
         }
     }
-    insta::assert_snapshot!(lines.join("\n"));
+    lines.join("\n")
 }
 
 #[tokio::test]
-#[ignore = "needs `npm ci` in `servers`"]
+#[ignore = "needs `cargo xtask servers`"]
+async fn wires_connect_blocks_of_the_same_scope() {
+    let folder = folder("ts-mini");
+    let answers = resolve(&folder, &[server(LangId::TypeScript)], |_| {}).await;
+    insta::assert_snapshot!(list_wires(&folder, &answers));
+    assert_eq!(Health::check(&folder, Some(&answers)).warnings.len(), 2, "the same as before");
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers` and the .NET 10 SDK"]
+async fn a_folder_can_mix_languages() {
+    let folder = copy("mixed");
+    let servers = [LangId::TypeScript, LangId::CSharp].map(server);
+    let answers = resolve(&folder, &servers, |_| {}).await;
+    insta::assert_snapshot!(list_wires(&folder, &answers));
+    // Without the page in Razor, and without the packages, which nobody has restored.
+    assert_eq!(Health::check(&folder, Some(&answers)).warnings.len(), 2);
+
+    // It was not asked about names that are nowhere in the folder. It would have said so.
+    let program = &folder.sources[&RelPath::new("App/Program.cs")];
+    let (_, given) = answers.by_file().find(|(file, _)| file.as_str() == "App/Program.cs").unwrap();
+    let sites = program.facts.sites.iter().zip(given);
+    let left_out = sites.filter(|(_, answer)| answer.is_none());
+    let left_out: Vec<_> = left_out.map(|(site, _)| site.span.of(&program.text)).collect();
+    assert_eq!(left_out, ["WriteLine"]);
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn a_server_that_fails_does_not_stop_the_others() {
+    let folder = folder("csharp-mini");
+    let mut broken = server(LangId::CSharp);
+    broken.spec.program = "no-such-program".into();
+    let answers = resolve(&folder, &[broken, server(LangId::TypeScript)], |_| {}).await;
+    assert_eq!(list_wires(&folder, &answers), "web: main.ts -> total.ts x2");
+    let health = Health::check(&folder, Some(&answers));
+    assert!(health.warnings[0].starts_with("There are no wires for C#: cannot run"));
+    assert!(health.resolved < health.references / 2, "{health:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
 async fn the_server_downloads_nothing() {
     // By default it has npm install type packages for plain JavaScript, and so tells the
     // registry what a project depends on. It would keep them in one of these folders.
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-downloads");
     let _ = fs::remove_dir_all(&cache);
     fs::create_dir_all(&cache).unwrap();
-    let packages = dunce(manifest("servers/node_modules"));
-    let mut spec = plat_langs::server(LangId::TypeScript, typescript_program(&packages).into());
+    let mut server = server(LangId::TypeScript);
     for variable in ["LOCALAPPDATA", "XDG_CACHE_HOME", "HOME"] {
-        spec.env.push((variable, cache.clone().into()));
+        server.spec.env.push((variable, cache.clone().into()));
     }
 
-    let folder = folder();
-    let answers = resolve(&folder, LangId::TypeScript, spec, None, |_| {}).await.unwrap();
+    let folder = folder("ts-mini");
+    let answers = resolve(&folder, &[server], |_| {}).await;
     assert!(answers.by_file().count() > 0);
     // It starts such work on the side, after the first answers.
     tokio::time::sleep(Duration::from_secs(2)).await;
     let left: Vec<_> = fs::read_dir(&cache).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert_eq!(left, Vec::<PathBuf>::new());
-}
-
-/// Windows marks canonical paths with `\\?\`, which not every program understands.
-fn dunce(path: PathBuf) -> camino::Utf8PathBuf {
-    let path = path.canonicalize().unwrap().into_os_string().into_string().unwrap();
-    path.strip_prefix(r"\\?\").unwrap_or(&path).into()
 }

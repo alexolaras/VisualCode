@@ -1,6 +1,6 @@
 //! The whole path with real servers: extract, ask, join.
 //!
-//! rust-analyzer belongs to the toolchain that `rust-toolchain.toml` asks for. `cargo xtask corpus`
+//! rust-analyzer belongs to the toolchain that `rust-toolchain.toml` asks for. `cargo xtask servers`
 //! installs the other servers, so their tests run only on request:
 //! `cargo test -p plat-langs -- --ignored`
 
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use camino::Utf8PathBuf;
-use plat_langs::{VueMapper, is_tsconfig, typescript_program};
+use plat_langs::{VueMapper, is_tsconfig, roslyn_program, typescript_program};
 use plat_lsp::{
     Answer, Batch, Change, Joined, Limits, RelPath, Server, ServerSpec, Workspace, join,
 };
@@ -42,12 +42,14 @@ impl Project {
 
         let workspace = Workspace::new(&copy).unwrap();
         let server = Server::start(spec, workspace, Limits::default()).await.unwrap();
-        let (mut files, mut changes) = (HashMap::new(), Vec::new());
+        let (mut files, mut changes, mut projects) = (HashMap::new(), Vec::new(), Vec::new());
         for path in paths {
             let file = path.strip_prefix(&copy).unwrap().to_str().unwrap().replace('\\', "/");
             let text = fs::read_to_string(&path).unwrap();
             if let Some(grammar) = Grammar::for_path(&file) {
                 files.insert(RelPath::new(file), SourceFile::parse(grammar, text));
+            } else if file.ends_with(".csproj") {
+                projects.push(RelPath::new(file));
             } else if is_tsconfig(&file)
                 && let Some(text) = configure(&text)
             {
@@ -57,7 +59,8 @@ impl Project {
         server.client().sync(changes).await;
         let on_disk: Vec<_> =
             files.iter().map(|(file, source)| (file, source.text.as_str())).collect();
-        plat_langs::introduce(server.client(), lang, &on_disk).await.unwrap();
+        let projects: Vec<_> = projects.iter().collect();
+        plat_langs::introduce(server.client(), lang, &on_disk, &projects).await.unwrap();
         Project { server, files }
     }
 
@@ -132,8 +135,8 @@ impl Project {
         self.server.client().workspace().path(&RelPath::new(file))
     }
 
-    fn warning(&self) -> Option<String> {
-        self.server.client().status().borrow().warning.clone()
+    fn warnings(&self, lang: LangId) -> Vec<String> {
+        plat_langs::explain(lang, &self.server.client().status().borrow().problems)
     }
 }
 
@@ -155,16 +158,11 @@ fn copy_folder(from: &Path, to: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
-/// Where `cargo xtask corpus` has put a tool, whatever its version.
-fn tool(name: &str) -> PathBuf {
-    let tools = manifest("../../.corpus/tools");
-    let found = fs::read_dir(tools).ok().and_then(|mut tools| {
-        tools.find_map(|tool| {
-            let tool = tool.unwrap();
-            tool.file_name().to_str()?.starts_with(&format!("{name}@")).then(|| tool.path())
-        })
-    });
-    found.unwrap_or_else(|| panic!("no {name}: run `cargo xtask corpus` first"))
+/// Where `cargo xtask servers` puts the language servers.
+fn servers() -> Utf8PathBuf {
+    let folder = Utf8PathBuf::try_from(manifest("../../servers").canonicalize().unwrap()).unwrap();
+    // Not every program understands the mark that Windows puts on canonical paths.
+    folder.as_str().strip_prefix(r"\\?\").unwrap_or(folder.as_str()).into()
 }
 
 #[tokio::test]
@@ -186,7 +184,7 @@ async fn rust() {
         "13 area -> src/shapes.rs Shape#area().",
     ];
     assert_eq!(project.wires("src/lib.rs").await, expected);
-    assert_eq!(project.warning(), None);
+    assert_eq!(project.warnings(LangId::Rust), [""; 0]);
     let helper = "17 helper -> src/shapes.rs helper().";
     project.depends_on(helper, "src/shapes.rs", "src/shapes.rs", "fn helper", "fn assistant").await;
 
@@ -196,12 +194,10 @@ async fn rust() {
 }
 
 #[tokio::test]
-#[ignore = "needs `cargo xtask corpus` and the .NET 10 SDK"]
+#[ignore = "needs `cargo xtask servers` and the .NET 10 SDK"]
 async fn csharp() {
-    let program = tool("roslyn-language-server").join("roslyn-language-server");
-    let script = program.with_extension("cmd");
-    let program = if script.exists() { script } else { program };
-    let spec = plat_langs::server(LangId::CSharp, program);
+    let program = roslyn_program(&servers().join("roslyn"));
+    let spec = plat_langs::server(LangId::CSharp, program.into());
     let mut project = Project::open("csharp-mini", LangId::CSharp, &spec, |_| None).await;
 
     let expected = [
@@ -216,37 +212,44 @@ async fn csharp() {
     ];
     assert_eq!(project.wires("App/Program.cs").await, expected);
     let expected = [
-        "7 OrderLine -> Core/Order.cs Shop/OrderLine#",
-        "11 this -> Core/Order.cs Shop/Order#",
-        "13 OrderLine -> Core/Order.cs Shop/OrderLine#",
+        "7 Audited -> Core/Audit/Receipt.cs Shop/Audit/AuditedAttribute#",
+        "10 OrderLine -> Core/Order.cs Shop/OrderLine#",
+        "14 this -> Core/Order.cs Shop/Order#",
+        "16 OrderLine -> Core/Order.cs Shop/OrderLine#",
+        "18 Receipt -> Core/Audit/Receipt.cs Shop/Audit/`Receipt<>`#",
     ];
     assert_eq!(project.wires("Core/Order.cs").await, expected);
     let expected = [
         "1 IPriceRule -> Core/Pricing.cs Shop/Pricing/IPriceRule#",
         // Through the alias on the first line.
-        "8 Rule -> Core/Pricing.cs Shop/Pricing/IPriceRule#",
-        "10 Apply -> Core/Pricing.cs Shop/Pricing/IPriceRule#Apply().",
-        "11 Rounded -> Core/Pricing.cs Shop/Pricing/Money#Rounded().",
+        "9 Rule -> Core/Pricing.cs Shop/Pricing/IPriceRule#",
+        "11 Apply -> Core/Pricing.cs Shop/Pricing/IPriceRule#Apply().",
+        "12 OnPaid -> Core/Order.cs Shop/Order#OnPaid().",
+        "12 Receipt -> Core/Audit/Receipt.cs Shop/Audit/`Receipt<>`#",
+        "13 Rounded -> Core/Pricing.cs Shop/Pricing/Money#Rounded().",
+        "16 Receipt -> Core/Audit/Receipt.cs Shop/Audit/`Receipt<>`#",
+        "16 Print -> Core/Audit/Receipt.cs Shop/Audit/Receipt#Print().",
     ];
     assert_eq!(project.wires("Core/Order.Payment.cs").await, expected);
+    // The compiler makes this class of the statements in `Program.cs`.
+    assert_eq!(project.wires("App/About.cs").await, ["5 Program -> App/Program.cs Program#"]);
     // Nobody has restored the packages of this copy. The server must not do that on its own,
     // but has to say so.
-    assert!(project.warning().is_some_and(|it| it.ends_with("has unresolved dependencies")));
+    let warnings = project.warnings(LangId::CSharp);
+    assert!(warnings.len() == 1 && warnings[0].ends_with("Run `dotnet restore`."), "{warnings:?}");
     assert!(!project.path("Core/obj/project.assets.json").exists());
-    let rounded = "11 Rounded -> Core/Pricing.cs Shop/Pricing/Money#Rounded().";
+    let rounded = "13 Rounded -> Core/Pricing.cs Shop/Pricing/Money#Rounded().";
     let (caller, callee) = ("Core/Order.Payment.cs", "Core/Pricing.cs");
     project.depends_on(rounded, caller, callee, "Rounded(", "Rounder(").await;
     project.server.stop().await;
 }
 
 #[tokio::test]
-#[ignore = "needs `cargo xtask corpus` and Node.js"]
+#[ignore = "needs `cargo xtask servers` and Node.js"]
 async fn vue() {
-    let packages = manifest("../../servers/node_modules").canonicalize().unwrap();
-    let packages = Utf8PathBuf::try_from(packages).unwrap();
-    let packages = packages.as_str().strip_prefix(r"\\?\").unwrap_or(packages.as_str());
-    let mapper = VueMapper::new(packages.into());
-    let program = typescript_program(packages.into());
+    let packages = servers().join("node_modules");
+    let mapper = VueMapper::new(packages.clone());
+    let program = typescript_program(&packages);
     let mut spec = plat_langs::server(LangId::TypeScript, program.into());
     mapper.add_to(&mut spec);
     let configure = |text: &str| mapper.configure(text);

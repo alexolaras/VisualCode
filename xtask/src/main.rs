@@ -11,6 +11,7 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 usage: cargo xtask <task>
 
+  servers             install the language servers that the window brings along
   corpus              download the test repositories and tools into .corpus/
   accuracy [NAME...]  compare resolved references with what other tools say about the same code
   frames              open the window and measure how evenly it draws
@@ -20,6 +21,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args[..] {
+        ["servers"] => tools::servers().map(drop),
         ["corpus"] => corpus::REPOS.iter().try_for_each(corpus::prepare),
         ["accuracy", ref names @ ..] => accuracy::run(names),
         ["frames"] => frames::run(),

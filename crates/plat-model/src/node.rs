@@ -1,4 +1,4 @@
-use crate::{H128, Name, Span, SymbolKey};
+use crate::{H128, Name, SymbolKey};
 
 /// Short handle for a block: its place in the list of all blocks. Zero is the workspace itself.
 ///
@@ -23,8 +23,6 @@ pub struct Node {
     pub kind: NodeKind,
     /// What to call it on the map. The key may say more.
     pub name: Name,
-    /// Where in its file it is declared. `None` for files and everything above them.
-    pub extent: Option<Span>,
     /// How many lines of code it stands for.
     pub lines: u32,
 }

@@ -1,0 +1,23 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"toplevel.cs\")"
+---
+clean parse: true
+
+declarations
+    4-11  Type(Class)          Program# (partial)
+    8-11  Callable(Method)     Program#Configure().
+   13-16  Type(Class)          Program# (partial)
+   15-15  Callable(Method)     Program#OnStarted(). (partial)
+   18-21  Type(Class)          ShopOptions#
+   20-20  Field                ShopOptions#Name.
+
+references
+  4:30   Call         CreateBuilder        in Program#
+  5:1    Call         Configure            in Program#
+  6:15   Call         Build                in Program#
+  6:23   Call         RunAsync             in Program#
+  8:23   TypeUse      WebApplicationBuilder in Program#Configure().
+  10:22  Call         AddShop              in Program#Configure().
+  10:34  Instantiate  ShopOptions          in Program#Configure().
+  10:48  Write        Name                 in Program#Configure().

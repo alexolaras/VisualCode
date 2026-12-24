@@ -30,12 +30,15 @@ fn describe(name: &str) -> String {
     for (index, decl) in facts.decls.iter().enumerate() {
         let (first, last) =
             (lines.utf8(decl.extent.start).line + 1, lines.utf8(decl.extent.end).line + 1);
-        assert_eq!(decl.name_span.of(&text).trim_matches(['"', '\'']), decl.name);
+        let name = decl.name_span.of(&text).trim_matches(['"', '\'']);
+        // The class of top-level statements has a name that is not in the code.
+        assert!(name == decl.name || name.is_empty() && decl.name == "Program");
         writeln!(
             out,
-            "  {first:>3}-{last:<3} {:<20} {}",
+            "  {first:>3}-{last:<3} {:<20} {}{}",
             format!("{:?}", decl.kind),
-            key(&facts, Some(index as u32))
+            key(&facts, Some(index as u32)),
+            if decl.is_partial { " (partial)" } else { "" }
         )
         .unwrap();
     }
@@ -83,6 +86,11 @@ fn python() {
 #[test]
 fn csharp() {
     insta::assert_snapshot!(describe("csharp.cs"));
+}
+
+#[test]
+fn csharp_outside_of_types() {
+    insta::assert_snapshot!(describe("toplevel.cs"));
 }
 
 #[test]

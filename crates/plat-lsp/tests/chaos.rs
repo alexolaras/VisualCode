@@ -408,7 +408,7 @@ async fn waits_until_the_workspace_is_loaded() {
         let file = RelPath::new("a.rs");
         client.sync([text(&file, "5")]).await;
         assert_eq!(client.definitions(&batch(&file, "5")).await.unwrap(), [truth("5")]);
-        assert_eq!(client.status().borrow().warning.as_deref(), Some(warning));
+        assert_eq!(client.status().borrow().problems, [warning]);
     }
 }
 

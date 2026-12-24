@@ -36,6 +36,7 @@ pub(crate) fn extract_component(text: &str) -> FileFacts {
                     kind: FUNCTION,
                     name: text[name.clone()].into(),
                     arity: 0,
+                    is_partial: false,
                     parent: None,
                     impl_header: None,
                     extent: span(&extent),

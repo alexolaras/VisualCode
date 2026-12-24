@@ -136,7 +136,7 @@ impl Default for Limits {
     }
 }
 
-/// How the server is doing. Everything except `ready: true` with no message
+/// How the server is doing. Everything except `ready: true` with no problems
 /// deserves the user's attention.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Status {
@@ -145,8 +145,8 @@ pub struct Status {
     /// How often the server has loaded the workspace. It does so again when a
     /// manifest changes, and then earlier answers may be out of date.
     pub loads: u32,
-    /// A problem the server reported itself, such as a dependency it cannot find.
-    pub warning: Option<String>,
+    /// What the server says is wrong, such as a dependency it cannot find.
+    pub problems: Vec<String>,
     /// Why the connection ended. No answers come after this.
     pub gone: Option<String>,
 }
@@ -424,6 +424,11 @@ impl Client {
         read(&self.request(method, params).await?)
     }
 
+    /// Tells the server something that is not part of the protocol. Nobody confirms it.
+    pub fn tell(&self, method: &'static str, params: Value) {
+        self.shared.notify(method, params);
+    }
+
     /// Asks the server to finish. The process is gone, or about to be, afterwards.
     pub(crate) async fn shut_down(&self) {
         if self.request("shutdown", Value::Null).await.is_ok() {
@@ -583,9 +588,14 @@ impl Shared {
                 && let Ok(LogMessage { message }) = serde_json::from_str(params)
                 && problems.iter().any(|problem| message.contains(problem))
             {
-                // There may be one for each project. The first is a good place to start.
-                self.status.send_modify(|status| {
-                    status.warning.get_or_insert_with(|| without_tags(&message).to_owned());
+                // The server may try again, and then says the same thing twice.
+                let problem = without_tags(&message);
+                self.status.send_if_modified(|status| {
+                    let is_new = !status.problems.iter().any(|known| known == problem);
+                    if is_new {
+                        status.problems.push(problem.to_owned());
+                    }
+                    is_new
                 });
             }
         }
@@ -597,8 +607,9 @@ impl Shared {
                     } else {
                         status.ready = false
                     }
-                    status.warning =
+                    let problem =
                         (server.health != "ok").then(|| server.message.unwrap_or(server.health));
+                    status.problems = Vec::from_iter(problem);
                 }),
                 Err(error) => tracing::warn!(%error, params, "unreadable server status"),
             },

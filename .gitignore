@@ -1,6 +1,7 @@
 /target/
 /.corpus/
 node_modules/
+/servers/roslyn/
 dist/
 .vitest/
 /apps/desktop/gen/

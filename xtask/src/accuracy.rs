@@ -1,11 +1,11 @@
 //! Compares resolved references with what another tool says about the same commit.
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Mutex;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, ensure};
-use plat_engine::{Folder, Graph, Progress};
+use plat_engine::{Folder, Graph, LanguageServer, Progress};
 use plat_lsp::{Answer, Joined, Location, Place, RelPath, join};
 use plat_model::{LangId, RefKind, Span};
 use plat_syntax::SourceFile;
@@ -65,18 +65,31 @@ async fn check(repo: &Repo) -> Result<bool> {
     );
     let key = AnswerKey::of(repo, files)?;
 
-    let started = Cell::new(Instant::now());
-    let spec = plat_langs::server(repo.lang, repo.server()?);
-    let mapper = repo.vue_mapper()?;
+    let started = Instant::now();
+    let server = LanguageServer {
+        lang: repo.lang,
+        spec: plat_langs::server(repo.lang, repo.server()?),
+        mapper: repo.vue_mapper()?,
+    };
+    let ready = Mutex::new(None);
     let progress = |progress| {
-        if progress == Progress::Ready {
-            println!("  server ready in {:.1?}", started.replace(Instant::now()).elapsed());
+        if progress == Progress::Ready(repo.lang) {
+            *ready.lock().expect("nothing panics here") = Some(Instant::now());
         }
     };
-    let answers = plat_engine::resolve(&folder, repo.lang, spec, mapper.as_ref(), progress).await?;
-    println!("  all references resolved in {:.1?}", started.get().elapsed());
-    if let Some(warning) = &answers.warning {
-        println!("  the server warns: {warning}");
+    let answers = plat_engine::resolve(&folder, &[server], progress).await;
+    for (_, error) in &answers.failures {
+        println!("  the server failed: {error}");
+    }
+    let ready = ready.into_inner()?.unwrap_or(started);
+    println!("  server ready in {:.1?}", ready - started);
+    println!("  all references resolved in {:.1?}", ready.elapsed());
+    let mut warned = false;
+    for (lang, problems) in &answers.problems {
+        for warning in plat_langs::explain(*lang, problems) {
+            println!("  the server warns: {warning}");
+            warned = true;
+        }
     }
 
     let started = Instant::now();
@@ -101,8 +114,8 @@ async fn check(repo: &Repo) -> Result<bool> {
         for (index, (site, answer)) in source.facts.sites.iter().zip(given).enumerate() {
             let tally = tallies.entry(site.kind).or_default();
             tally.references += 1;
-            found += usize::from(matches!(answer, Answer::Found(_)));
-            tally.failed += usize::from(matches!(answer, Answer::Failed(_)));
+            found += usize::from(matches!(answer, None | Some(Answer::Found(_))));
+            tally.failed += usize::from(matches!(answer, Some(Answer::Failed(_))));
             let Some(expected) = key.targets(file, site.span.start) else { continue };
             let at = |(file, span): &(RelPath, Span)| {
                 let SourceFile { lines, text, .. } = &files[file];
@@ -115,6 +128,11 @@ async fn check(repo: &Repo) -> Result<bool> {
                 None => Joined::File(file.clone()),
             };
             if key.has_locals && expected.iter().all(|target| *target == home) {
+                continue;
+            }
+            // The name of a parameter or variable. Those are no blocks, so there is no wire to lose.
+            let is_local = |target| is_around(target, file, site.owner, source);
+            if answer.is_none() && expected.iter().all(is_local) {
                 continue;
             }
             tally.in_key += 1;
@@ -174,7 +192,7 @@ async fn check(repo: &Repo) -> Result<bool> {
     }
     let share = calls.0 as f64 / calls.1.max(1) as f64;
     // A server that knows it is missing something proves nothing.
-    let passed = share >= bar(repo.lang) && failed == 0 && calls.1 > 0 && answers.warning.is_none();
+    let passed = share >= bar(repo.lang) && failed == 0 && calls.1 > 0 && !warned;
     println!(
         "  {}: {:.3}% of {} calls agree, {failed} lookups failed, {:.1}% of all references resolved\n",
         if passed { "pass" } else { "FAIL" },
@@ -183,6 +201,13 @@ async fn check(repo: &Repo) -> Result<bool> {
         100.0 * found as f64 / total.max(1) as f64,
     );
     Ok(passed)
+}
+
+/// Whether a target is the declaration that a reference is in, or one around that.
+fn is_around(target: &Joined, file: &RelPath, owner: Option<u32>, source: &SourceFile) -> bool {
+    let Joined::Decl(target_file, target) = target else { return false };
+    let outwards = |&decl: &u32| source.facts.decls[decl as usize].parent;
+    target_file == file && std::iter::successors(owner, outwards).any(|decl| decl == *target)
 }
 
 /// Whether two targets are the same thing, given what is known about the answer key.

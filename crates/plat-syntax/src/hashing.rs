@@ -76,6 +76,18 @@ impl<'a, 'tree> DeclHasher<'a, 'tree> {
         DeclHashes { signature: signature.finish(), body: content.finish(), doc: doc.finish() }
     }
 
+    /// For statements that are the body of something the code does not name.
+    pub(crate) fn hash_statements(&self, statements: &[Node<'tree>]) -> DeclHashes {
+        let mut body = Hasher128::default();
+        for &statement in statements {
+            // A function in between is a block of its own.
+            if statement.named_child(0).is_none_or(|child| !self.nested.contains(&child.id())) {
+                self.feed(statement, &[], &mut body);
+            }
+        }
+        DeclHashes { body: body.finish(), ..DeclHashes::EMPTY }
+    }
+
     fn slice(&self, node: Node) -> &'a str {
         &self.text[node.byte_range()]
     }

@@ -3,8 +3,9 @@
 A live map of a codebase. Zoom from packages down to functions, see what calls what, and see what a change touches.
 Every wire on the map comes from a compiler's own understanding of the code, not from guesses.
 
-**Status: early development.** The window opens a folder with TypeScript, JavaScript or Vue code and draws its map, with
-wires. Positions are not saved yet, there is no search, and folders with very many files are hard to read.
+**Status: early development.** The window opens a folder with C#, TypeScript, JavaScript or Vue code, or a mix of them,
+and draws its map, with wires. Positions are not saved yet, so it searches for the wires again each time. There is no
+text search, and folders with very many files are hard to read.
 
 ## What works today
 
@@ -12,10 +13,13 @@ wires. Positions are not saved yet, there is no search, and folders with very ma
 |---|---|---|
 | Calls that lead where another tool says: TypeScript, in excalidraw | 100% of 32,155 | 99.9% |
 | the same for Vue, in element-plus | 99.99% of 7,883 | 99.9% |
-| the same for C#, in Jellyfin | 99.99% of 13,507 | 99.9% |
+| the same for C#, in Jellyfin | 99.99% of 13,486 | 99.9% |
+| the same for C#, in Kavita | 100% of 33,287 | 99.9% |
 | the same for Rust, in ripgrep | 100% of 9,258 | 100% |
 | Opening excalidraw, 278,000 lines: until its 10,919 blocks appear | 0.8 s | 2 s |
 | until its wires appear | 14 s | 45 s |
+| Opening Jellyfin, 280,000 lines: until its 18,431 blocks appear | 1.3 s | 2 s |
+| until its wires appear | 103 s | |
 | Frame time while moving around in it, 95th percentile | 13.5 ms | 16.7 ms |
 | Wire crossings compared with ELK, worst of ten real scopes | 1.13 times | 1.3 times |
 
@@ -30,7 +34,7 @@ we lose nothing, not that the compiler is right.
 |---|---|---|---|
 | TypeScript, JavaScript, JSX | yes | | |
 | Vue 3 | yes | Node.js | Templates included, also in plain JavaScript |
-| C# | next | the .NET 10 runtime, and the SDK your code asks for | Without Razor and Blazor markup |
+| C# | yes | the .NET 10 runtime, the SDK your code asks for, and restored packages | Without Razor and Blazor markup |
 | Rust | later | rust-analyzer | |
 | Python | later | `ty` | Not yet checked against another tool |
 
@@ -41,13 +45,18 @@ The engine reads all of them. "On the map" says whether the window shows them.
 Opening a folder only reads it. To find wires, a language server has to look at the folder, and such servers may run
 programs that they find there. So the window asks first, once for each folder.
 
+For C#, that includes the build files of your projects. MSBuild then writes a few generated files into `obj`, as it does
+in any C# editor.
+
 The map needs no network. TypeScript's server would normally fetch type packages for plain JavaScript from npm, which
-tells npm what a project depends on. We switch that off, and a test makes sure that it stays off.
+tells npm what a project depends on. We switch that off, and a test makes sure that it stays off. C#'s server would run
+`dotnet restore`. We switch that off too, and the window says where packages are missing. Only a project that asks for
+an MSBuild SDK of its own can still make .NET download that one.
 
 ## Development
 
-You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 22.12 or later. For the accuracy check also the
-[.NET SDKs](https://dotnet.microsoft.com/download) 9 and 10. And:
+You need [Rust](https://rustup.rs), [Node.js](https://nodejs.org) 22.12 or later and the
+[.NET SDK](https://dotnet.microsoft.com/download) 10. For the accuracy check also the .NET SDK 9. And:
 
 - **Windows:** the C++ Build Tools.
   `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"`
@@ -57,7 +66,7 @@ You need [Rust](https://rustup.rs) and [Node.js](https://nodejs.org) 22.12 or la
 Then:
 
 ```sh
-npm ci --ignore-scripts --prefix servers    # the language servers that come with the window
+cargo xtask servers                         # the language servers that come with the window
 cd ui
 npm ci --ignore-scripts
 npm run app                                 # opens the window, and reloads it when you change the UI
@@ -66,14 +75,14 @@ npm run app                                 # opens the window, and reloads it w
 | Command | What it does |
 |---|---|
 | `cargo test` | Tests everything except the window |
-| `cargo xtask corpus` | Downloads four real repositories and the tools to check against, into `.corpus/` (2.5 GB) |
+| `cargo xtask servers` | Installs the language servers, or brings them up to date |
+| `cargo xtask corpus` | Downloads five real repositories and the tools to check against, into `.corpus/` (4.3 GB) |
 | `cargo xtask accuracy` | Compares our wires in those repositories with what other tools say |
-| `cargo test -p plat-engine -- --include-ignored` | Tests the engine with the real TypeScript server |
-| `cargo test -p plat-langs -- --ignored` | Tests with the real C# and Vue servers. Needs `cargo xtask corpus` |
+| `cargo test -p plat-langs -p plat-engine -- --ignored` | Tests with the real language servers |
 | `cargo xtask frames` | Opens excalidraw in the window for half a minute and measures how evenly it draws |
 | `npm run check`, `npm test` (in `ui`) | Checks and tests the UI |
 
-`cargo test --workspace` includes the window. It needs `npm run build` in `ui` first, and the packages in `servers`.
+`cargo test --workspace` includes the window. It needs `npm run build` in `ui` first, and the language servers.
 
 ## Where things are
 

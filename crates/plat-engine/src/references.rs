@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use plat_model::{Node, NodeId, NodeKind, RefKind, TypeFlavor};
+use plat_model::{LangId, Node, NodeId, NodeKind, RefKind, TypeFlavor};
 
 use crate::{Answers, Folder, Graph};
 
@@ -34,7 +34,7 @@ pub fn references(folder: &Folder, graph: &Graph, answers: &Answers) -> Vec<Refe
             let mut targets: Vec<_> = targets
                 .iter()
                 .filter_map(|target| graph.target(target))
-                .filter(|&target| !(is_outside && can_add(graph.node(target))))
+                .filter(|&target| !(is_outside && can_add(graph, target)))
                 .collect();
             // A name can stand for several things. Overloads of one function are a single block.
             targets.sort_unstable();
@@ -52,13 +52,18 @@ pub fn references(folder: &Folder, graph: &Graph, answers: &Answers) -> Vec<Refe
 /// With `interface Window`, code extends the one that browsers have. The name still stands for
 /// that, and not for the addition. But `const abs = Math.abs` is a thing of its own, even though
 /// the server also names the function outside that a call of it ends up in.
-fn can_add(node: &Node) -> bool {
-    match node.kind {
-        NodeKind::Type(TypeFlavor::Interface) => true,
-        // A namespace, as opposed to a file.
-        NodeKind::Module => node.extent.is_some(),
-        _ => false,
-    }
+///
+/// Only in TypeScript. In C#, the other parts of a type are the same type.
+fn can_add(graph: &Graph, id: NodeId) -> bool {
+    let Node { key, kind, parent, .. } = graph.node(id);
+    let is_inside_file = |parent| graph.node(parent).kind == NodeKind::Module;
+    key.lang == LangId::TypeScript
+        && match kind {
+            NodeKind::Type(TypeFlavor::Interface) => true,
+            // A namespace, as opposed to a file.
+            NodeKind::Module => parent.is_some_and(is_inside_file),
+            _ => false,
+        }
 }
 
 /// Draws each reference once: in the scope where it leads from one block to another.

@@ -2294,6 +2294,7 @@ dependencies = [
  "plat-engine",
  "plat-langs",
  "plat-model",
+ "plat-syntax",
  "serde",
  "serde_json",
  "tauri",

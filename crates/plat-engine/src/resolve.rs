@@ -1,31 +1,45 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use futures_util::future::join_all;
 use futures_util::{StreamExt as _, stream};
-use plat_langs::VueMapper;
+use plat_langs::{VueMapper, may_lead_inside};
 use plat_lsp::{
     Answer, Batch, Change, Failure, Joined, Limits, RelPath, Server, ServerSpec, StartError, join,
 };
-use plat_model::LangId;
-use plat_syntax::SourceFile;
+use plat_model::{LangId, LineCol};
+use plat_syntax::{Site, SourceFile};
 
 use crate::Folder;
 
 /// Files to look up at the same time. The client limits the requests they add up to.
 const FILES_AT_ONCE: usize = 32;
 
-/// What the server said about every reference.
+/// A language server to ask about the files in one language.
+pub struct LanguageServer {
+    pub lang: LangId,
+    pub spec: ServerSpec,
+    /// For TypeScript with Vue components.
+    pub mapper: Option<VueMapper>,
+}
+
+/// What the servers said about every reference.
+#[derive(Default)]
 pub struct Answers {
-    /// In the order of the sites in the facts of each file.
-    by_file: BTreeMap<RelPath, Vec<Answer>>,
-    /// A problem the server reported itself, such as a dependency it cannot find.
-    pub warning: Option<String>,
+    /// In the order of the sites in the facts of each file. `None` for names that nothing in the
+    /// folder has. Those lead outside for certain, so nobody was asked.
+    by_file: BTreeMap<RelPath, Vec<Option<Answer>>>,
+    /// What servers say is wrong, such as a dependency they cannot find.
+    pub problems: Vec<(LangId, Vec<String>)>,
+    /// Servers that could not be asked at all.
+    pub failures: Vec<(LangId, ResolveError)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Progress {
-    /// The server has loaded the folder.
-    Ready,
-    /// References looked up so far.
+    /// The server for a language has loaded the folder.
+    Ready(LangId),
+    /// References looked up so far, in all languages.
     Resolved { done: usize, of: usize },
 }
 
@@ -35,18 +49,57 @@ pub enum ResolveError {
     Start(#[from] StartError),
     #[error(transparent)]
     Failed(#[from] Failure),
+    #[error("without a project file (.csproj), nothing says how the files belong together")]
+    NoProject,
 }
 
-/// Asks a language server where every reference leads.
+/// Asks language servers where every reference leads, all at the same time.
 ///
-/// The server may run code from the folder, so the user must have agreed to that.
+/// If one of them fails, the others go on. The servers may run code from the folder, so the user
+/// must have agreed to that.
 pub async fn resolve(
     folder: &Folder,
-    lang: LangId,
-    mut spec: ServerSpec,
-    mapper: Option<&VueMapper>,
-    progress: impl Fn(Progress),
-) -> Result<Answers, ResolveError> {
+    servers: &[LanguageServer],
+    progress: impl Fn(Progress) + Sync,
+) -> Answers {
+    let asked =
+        |source: &&SourceFile| servers.iter().any(|server| server.lang == source.grammar.lang());
+    let of = folder.sources.values().filter(asked).map(|source| source.facts.sites.len()).sum();
+    let done = AtomicUsize::new(0);
+    let advance = |count| {
+        let done = done.fetch_add(count, Ordering::Relaxed) + count;
+        progress(Progress::Resolved { done, of });
+    };
+    let searches: Vec<_> =
+        servers.iter().map(|server| ask(folder, server, &progress, &advance)).collect();
+
+    let mut answers = Answers::default();
+    for (server, result) in servers.iter().zip(join_all(searches).await) {
+        match result {
+            Ok((by_file, problems)) => {
+                answers.by_file.extend(by_file);
+                answers.problems.push((server.lang, problems));
+            }
+            Err(error) => answers.failures.push((server.lang, error)),
+        }
+    }
+    answers
+}
+
+type OfOne = (BTreeMap<RelPath, Vec<Option<Answer>>>, Vec<String>);
+
+/// Asks one server about all files in its language.
+async fn ask(
+    folder: &Folder,
+    server: &LanguageServer,
+    progress: &(impl Fn(Progress) + Sync),
+    advance: &(impl Fn(usize) + Sync),
+) -> Result<OfOne, ResolveError> {
+    let LanguageServer { lang, spec, mapper } = server;
+    if *lang == LangId::CSharp && folder.projects.is_empty() {
+        return Err(ResolveError::NoProject);
+    }
+    let mut spec = spec.clone();
     if let Some(mapper) = mapper {
         mapper.add_to(&mut spec);
     }
@@ -61,36 +114,50 @@ pub async fn resolve(
         let configs: Vec<Change> = folder.configs.iter().filter_map(configure).collect();
         client.sync(configs).await;
     }
-    let sources = folder.sources.iter().filter(|(file, _)| lang_of(file) == Some(lang));
+    let sources = folder.sources.iter().filter(|(_, source)| source.grammar.lang() == *lang);
     let sources: BTreeMap<&RelPath, &SourceFile> = sources.collect();
     let texts: Vec<_> =
         sources.iter().map(|(file, source)| (*file, source.text.as_str())).collect();
-    plat_langs::introduce(client, lang, &texts).await?;
+    let projects: Vec<&RelPath> = folder.projects.keys().collect();
+    plat_langs::introduce(client, *lang, &texts, &projects).await?;
     client.ready().await?;
-    progress(Progress::Ready);
+    progress(Progress::Ready(*lang));
 
-    let of = sources.values().map(|source| source.facts.sites.len()).sum();
-    let mut done = 0;
-    let mut by_file = BTreeMap::new();
-    let batch = |(file, source): (&RelPath, &SourceFile)| {
-        let start = |site: &plat_syntax::Site| source.lines.utf16(&source.text, site.span.start);
-        let positions = source.facts.sites.iter().map(start).collect();
-        Batch { file: file.clone(), content: source.content, positions }
+    let names = names(sources.values().copied());
+    let question = |(file, source): (&RelPath, &SourceFile)| {
+        let position = |site: &Site| {
+            may_lead_inside(*lang, site.kind, site.span.of(&source.text), &names)
+                .then(|| source.lines.utf16(&source.text, site.span.start))
+        };
+        let asked: Vec<Option<LineCol>> = source.facts.sites.iter().map(position).collect();
+        let positions = asked.iter().flatten().copied().collect();
+        (Batch { file: file.clone(), content: source.content, positions }, asked)
     };
-    let batches: Vec<Batch> = sources.into_iter().map(batch).collect();
-    let mut answers = stream::iter(batches)
-        .map(async |batch| (client.definitions(&batch).await, batch.file))
+    let questions: Vec<_> = sources.into_iter().map(question).collect();
+    let mut answers = stream::iter(questions)
+        .map(async |(batch, asked)| (client.definitions(&batch).await, batch.file, asked))
         .buffer_unordered(FILES_AT_ONCE);
-    while let Some((answers, file)) = answers.next().await {
-        let answers = answers.expect("nobody changes a file while this runs");
-        done += answers.len();
-        progress(Progress::Resolved { done, of });
-        by_file.insert(file, answers);
+    let mut by_file = BTreeMap::new();
+    while let Some((answers, file, asked)) = answers.next().await {
+        let mut answers = answers.expect("nobody changes a file while this runs").into_iter();
+        advance(asked.len());
+        by_file
+            .insert(file, asked.iter().map(|asked| asked.and_then(|_| answers.next())).collect());
     }
     drop(answers);
-    let warning = client.status().borrow().warning.clone();
+    let problems = client.status().borrow().problems.clone();
     server.stop().await;
-    Ok(Answers { by_file, warning })
+    Ok((by_file, problems))
+}
+
+/// Every name that is declared in these files.
+fn names<'a>(sources: impl Iterator<Item = &'a SourceFile>) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    for SourceFile { facts, text, .. } in sources {
+        names.extend(facts.decls.iter().map(|decl| decl.name.as_str()));
+        names.extend(facts.aliases.iter().map(|alias| alias.name.of(text)));
+    }
+    names
 }
 
 impl Answers {
@@ -104,7 +171,7 @@ impl Answers {
         sources: &HashMap<RelPath, SourceFile>,
     ) -> Vec<Joined> {
         let targets = |file: &RelPath, site: usize| {
-            let answer = self.by_file.get(file).map(|answers| &answers[site]);
+            let answer = self.by_file.get(file).and_then(|answers| answers[site].as_ref());
             let locations = match answer {
                 Some(Answer::Found(locations)) => locations.as_slice(),
                 Some(Answer::NotFound | Answer::Failed(_)) | None => &[],
@@ -118,12 +185,9 @@ impl Answers {
         targets(file, site).flat_map(follow).collect()
     }
 
-    /// The answers about each file, in the order of its sites.
-    pub fn by_file(&self) -> impl Iterator<Item = (&RelPath, &[Answer])> {
+    /// The answers about each file, in the order of its sites. `None` where nobody was asked,
+    /// because nothing in the folder has that name.
+    pub fn by_file(&self) -> impl Iterator<Item = (&RelPath, &[Option<Answer>])> {
         self.by_file.iter().map(|(file, answers)| (file, answers.as_slice()))
     }
-}
-
-fn lang_of(file: &RelPath) -> Option<LangId> {
-    Some(plat_syntax::Grammar::for_path(file.as_str())?.lang())
 }

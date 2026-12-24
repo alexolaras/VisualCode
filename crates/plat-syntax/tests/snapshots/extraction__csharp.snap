@@ -6,7 +6,7 @@ clean parse: true
 
 declarations
     7-122 Module               Shop/Core/Orders/
-    9-70  Type(Class)          Shop/Core/Orders/Order#
+    9-70  Type(Class)          Shop/Core/Orders/Order# (partial)
    15-15  Field                Shop/Core/Orders/Order#_lines.
    16-16  Field                Shop/Core/Orders/Order#Limit.
    18-18  Field                Shop/Core/Orders/Order#Changed.

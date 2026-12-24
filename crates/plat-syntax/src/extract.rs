@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use plat_model::{
-    CallFlavor, DeclHashes, DescKind, Descriptor, H128, Name, NodeKind, RefKind, Span,
+    CallFlavor, DeclHashes, DescKind, Descriptor, H128, Name, NodeKind, RefKind, Span, TypeFlavor,
 };
 use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator as _, Tree};
 
@@ -31,6 +31,8 @@ pub struct Decl {
     /// How many type parameters belong to the name. In C#, `Result` and `Result<T>` are two
     /// different types. Zero in languages that do not allow this.
     pub arity: u32,
+    /// Whether another declaration may be the rest of it, as C#'s `partial` says.
+    pub is_partial: bool,
     /// Index of the enclosing declaration.
     pub parent: Option<u32>,
     /// Set for members of a Rust `impl` block, which belong to a type that may
@@ -143,9 +145,12 @@ pub fn extract(grammar: Grammar, text: &str) -> FileFacts {
     let (decls, nodes) = captured.nest(text, &surroundings);
     let mut facts = FileFacts { decls, has_errors: root.has_error(), ..FileFacts::default() };
 
-    let hasher = DeclHasher::new(text, &surroundings, nodes.iter().map(|&(node, _)| node));
-    for (decl, &(node, name)) in facts.decls.iter_mut().zip(&nodes) {
-        decl.hashes = hasher.hash(node, name, decl.kind);
+    let hasher = DeclHasher::new(text, &surroundings, nodes.iter().flatten().map(|it| it.0));
+    for (decl, node) in facts.decls.iter_mut().zip(&nodes) {
+        decl.hashes = match node {
+            Some((node, name)) => hasher.hash(*node, *name, decl.kind),
+            None => hasher.hash_statements(&captured.statements),
+        };
     }
     facts.sites = captured.sites(&facts);
     facts.aliases = captured.aliases(&facts.sites);
@@ -171,7 +176,12 @@ struct Captured<'tree> {
     macro_calls: Vec<Node<'tree>>,
     /// The new name and what it stands for.
     aliases: Vec<(Node<'tree>, Node<'tree>)>,
+    /// The statements of a C# file that are outside of any type.
+    statements: Vec<Node<'tree>>,
 }
+
+/// What the C# compiler calls the class it makes of such statements.
+const TOP_LEVEL: &str = "Program";
 
 #[derive(Clone, Copy)]
 struct RawDecl<'tree> {
@@ -229,6 +239,12 @@ impl<'tree> Captured<'tree> {
                 found.impls.push((scope, header));
             }
         }
+        // They come before all types. If not, the file is broken, and we take what comes first.
+        found.statements = root
+            .children(&mut root.walk())
+            .take_while(|child| !found.decls.contains_key(&child.id()))
+            .filter(|child| child.kind() == "global_statement")
+            .collect();
         found
     }
 
@@ -240,15 +256,17 @@ impl<'tree> Captured<'tree> {
     }
 
     /// Orders declarations and finds their parents. Also returns the syntax
-    /// nodes of each declaration and its name. Hashes are filled in later.
+    /// nodes of each declaration and its name, or `None` for the class that top-level statements
+    /// are in. Hashes are filled in later.
     fn nest(
         &self,
         text: &str,
         surroundings: &Surroundings<'tree>,
-    ) -> (Vec<Decl>, Vec<(Node<'tree>, Node<'tree>)>) {
+    ) -> (Vec<Decl>, Vec<Option<(Node<'tree>, Node<'tree>)>>) {
         enum Item<'a, 'tree> {
             Decl(&'a RawDecl<'tree>),
             Impl(&'a ImplHeader),
+            TopLevel,
         }
         #[derive(Clone, Copy)]
         enum Scope<'a> {
@@ -262,6 +280,10 @@ impl<'tree> Captured<'tree> {
             .map(|raw| (surroundings.extent(raw.node), raw.pattern, Item::Decl(raw)))
             .chain(self.impls.iter().map(|(node, header)| (span(*node), 0, Item::Impl(header))))
             .collect();
+        if let [first, .., last] | [first @ last] = &self.statements[..] {
+            let all = Span::new(span(*first).start, span(*last).end);
+            items.push((all, 0, Item::TopLevel));
+        }
         // They come out of a hash map, so the order has to be settled completely.
         items.sort_unstable_by_key(|(span, pattern, item)| {
             let name = if let Item::Decl(raw) = item { raw.name.start_byte() } else { 0 };
@@ -280,6 +302,24 @@ impl<'tree> Captured<'tree> {
                 Item::Decl(raw) => raw,
                 Item::Impl(header) => {
                     scopes.push((extent.end, Scope::Impl(header)));
+                    continue;
+                }
+                Item::TopLevel => {
+                    let kind = NodeKind::Type(TypeFlavor::Class);
+                    scopes.push((extent.end, Scope::Decl(decls.len() as u32, kind)));
+                    decls.push(Decl {
+                        kind,
+                        name: TOP_LEVEL.into(),
+                        arity: 0,
+                        // It can have more members in `partial class Program`.
+                        is_partial: true,
+                        parent: None,
+                        impl_header: None,
+                        extent,
+                        name_span: Span::new(extent.start, extent.start),
+                        hashes: DeclHashes::EMPTY,
+                    });
+                    nodes.push(None);
                     continue;
                 }
             };
@@ -312,13 +352,14 @@ impl<'tree> Captured<'tree> {
                 kind,
                 name,
                 arity: if matches!(kind, NodeKind::Type(_)) { arity(raw.node) } else { 0 },
+                is_partial: is_partial(raw.node, text),
                 parent,
                 impl_header,
                 extent,
                 name_span: span(raw.name),
                 hashes: DeclHashes::EMPTY,
             });
-            nodes.push((raw.node, raw.name));
+            nodes.push(Some((raw.node, raw.name)));
             scopes.push((extent.end, Scope::Decl(index, kind)));
         }
         (decls, nodes)
@@ -380,6 +421,13 @@ fn arity(node: Node) -> u32 {
     let mut cursor = node.walk();
     let list = node.children(&mut cursor).find(|child| child.kind() == "type_parameter_list");
     list.map_or(0, |list| list.named_child_count() as u32)
+}
+
+/// Whether it has the C# modifier that allows for more parts.
+fn is_partial(node: Node, text: &str) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .any(|child| child.kind() == "modifier" && span(child).of(text) == "partial")
 }
 
 /// The type an `impl` block is about, without its generic arguments.

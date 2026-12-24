@@ -95,7 +95,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       <div ref={parent} className="map" />
       {opened?.files === 0 && (
         <main className="welcome">
-          <h2>There is no TypeScript, JavaScript or Vue code in this folder</h2>
+          <h2>There is no C#, TypeScript, JavaScript or Vue code in this folder</h2>
           <p>{warnings.join(' ')}</p>
         </main>
       )}
@@ -104,8 +104,8 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
           <h2>Do you trust this folder?</h2>
           <p>{folder}</p>
           <p>
-            This is the map without wires. To find those, a language server has to look at the folder, and it
-            may run programs that it finds there.
+            This is the map without wires. To find those, language servers have to look at the folder, and
+            they may run programs that they find there.
           </p>
           <button type="button" onClick={trust}>
             Trust it and find the wires

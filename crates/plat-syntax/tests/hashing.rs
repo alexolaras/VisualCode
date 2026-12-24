@@ -10,13 +10,14 @@ use plat_syntax::{FileFacts, Grammar, extract};
 use proptest::prelude::*;
 use tree_sitter::{Node, Parser};
 
-const FIXTURES: [&str; 8] = [
+const FIXTURES: [&str; 9] = [
     "rust.rs",
     "typescript.ts",
     "component.tsx",
     "javascript.js",
     "python.py",
     "csharp.cs",
+    "toplevel.cs",
     "component.vue",
     "options.vue",
 ];
@@ -307,6 +308,7 @@ fn members_do_not_count_towards_their_container() {
         (Grammar::CSharp, "class C { int a; }", "class C { int a; [Old] void B() { } }"),
         (Grammar::CSharp, "class C { }", "class C {\n#region R\n#endregion\n}"),
         (Grammar::CSharp, "record R(int A);", "record R(int A, int B = 1);"),
+        (Grammar::CSharp, "Go();", "Go(); void Go() { } class C { }"),
     ];
     for (grammar, a, b) in cases {
         assert_eq!(compare(grammar, a, b), SAME, "{a}\n---\n{b}");
