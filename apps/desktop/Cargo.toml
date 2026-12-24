@@ -1,0 +1,27 @@
+[package]
+name = "plat-desktop"
+description = "The desktop window. Thin on purpose: it shows what the engine finds out."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+camino.workspace = true
+plat-engine.workspace = true
+plat-langs.workspace = true
+plat-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+tokio.workspace = true
+ts-rs.workspace = true
+
+[lints]
+workspace = true

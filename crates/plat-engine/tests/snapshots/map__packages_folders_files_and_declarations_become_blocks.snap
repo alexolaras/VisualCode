@@ -1,0 +1,51 @@
+---
+source: crates/plat-engine/tests/map.rs
+expression: "outline(&Graph::new(&folder()))"
+---
+ts-mini                 Workspace             80  typescript:``:
+  @shop/core            Package               43  typescript:`@shop/core`:
+    cart                Folder                29  typescript:`@shop/core`:src/cart/
+      cart.ts           Module                23  typescript:`@shop/core`:src/cart/`cart.ts`/
+        Cart            Type(Class)           20  typescript:`@shop/core`:src/cart/`cart.ts`/Cart#
+          #lines        Field                  1  typescript:`@shop/core`:src/cart/`cart.ts`/Cart#`#lines`.
+          add           Callable(Method)       4  typescript:`@shop/core`:src/cart/`cart.ts`/Cart#add().
+          total         Callable(Method)       4  typescript:`@shop/core`:src/cart/`cart.ts`/Cart#total().
+          toString      Callable(Method)       6  typescript:`@shop/core`:src/cart/`cart.ts`/Cart#toString().
+            describe    Callable(Function)     3  typescript:`@shop/core`:src/cart/`cart.ts`/Cart#toString().describe().
+      line.ts           Module                 6  typescript:`@shop/core`:src/cart/`line.ts`/
+        Line            Type(Interface)        4  typescript:`@shop/core`:src/cart/`line.ts`/Line#
+          price         Field                  1  typescript:`@shop/core`:src/cart/`line.ts`/Line#price.
+          count         Field                  1  typescript:`@shop/core`:src/cart/`line.ts`/Line#count.
+    index.ts            Module                 2  typescript:`@shop/core`:src/`index.ts`/
+    price.ts            Module                12  typescript:`@shop/core`:src/`price.ts`/
+      Price             Type(Alias)            1  typescript:`@shop/core`:src/`price.ts`/Price#
+      TAX               Value                  1  typescript:`@shop/core`:src/`price.ts`/TAX=
+      format            Callable(Function)     6  typescript:`@shop/core`:src/`price.ts`/format().
+      withTax           Callable(Function)     1  typescript:`@shop/core`:src/`price.ts`/withTax().
+  @shop/web             Package               31  typescript:`@shop/web`:
+    App.tsx             Module                 9  typescript:`@shop/web`:src/`App.tsx`/
+      loadHelp          Callable(Function)     1  typescript:`@shop/web`:src/`App.tsx`/loadHelp().
+      App               Callable(Function)     4  typescript:`@shop/web`:src/`App.tsx`/App().
+    Button.tsx          Module                 8  typescript:`@shop/web`:src/`Button.tsx`/
+      Props             Type(Interface)        4  typescript:`@shop/web`:src/`Button.tsx`/Props#
+        label           Field                  1  typescript:`@shop/web`:src/`Button.tsx`/Props#label.
+        onClick         Field                  1  typescript:`@shop/web`:src/`Button.tsx`/Props#onClick.
+      Button            Callable(Function)     3  typescript:`@shop/web`:src/`Button.tsx`/Button().
+    help.js             Module                 1  typescript:`@shop/web`:src/`help.js`/
+      topics            Value                  1  typescript:`@shop/web`:src/`help.js`/topics=
+    page.ts             Module                13  typescript:`@shop/web`:src/`page.ts`/
+      Window            Type(Interface)        4  typescript:`@shop/web`:src/`page.ts`/Window#
+        shop            Field                  1  typescript:`@shop/web`:src/`page.ts`/Window#shop.
+      print             Value                  2  typescript:`@shop/web`:src/`page.ts`/print=
+      show              Callable(Function)     3  typescript:`@shop/web`:src/`page.ts`/show().
+  examples/fancy        Package                1  typescript:`examples/fancy`:
+    main.js             Module                 1  typescript:`examples/fancy`:`main.js`/
+  examples/plain        Package                1  typescript:`examples/plain`:
+    main.js             Module                 1  typescript:`examples/plain`:`main.js`/
+  shop                  Package                4  typescript:shop:
+    scripts             Folder                 3  typescript:shop:scripts/
+      release.js        Module                 3  typescript:shop:scripts/`release.js`/
+        fallback        Value                  1  typescript:shop:scripts/`release.js`/fallback=
+    templates/app       Folder                 1  typescript:shop:templates/app/
+      main.ts           Module                 1  typescript:shop:templates/app/`main.ts`/
+        template        Value                  1  typescript:shop:templates/app/`main.ts`/template=

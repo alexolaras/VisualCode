@@ -1,0 +1,9 @@
+/target/
+/.corpus/
+node_modules/
+dist/
+.vitest/
+/apps/desktop/gen/
+*.snap.new
+*.pending-snap
+.DS_Store

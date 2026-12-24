@@ -1,0 +1,18 @@
+# Decisions
+
+One page per decision that would be expensive to reverse: what we chose, why, and what it costs us.
+To change one, add a new page that replaces it. Do not rewrite the old one.
+
+| | Decision |
+|---|---|
+| [0001](0001-language-servers-decide-where-wires-lead.md) | Language servers decide where wires lead |
+| [0002](0002-one-engine-process-per-workspace.md) | One engine process per workspace, with thin clients |
+| [0003](0003-tauri-window.md) | The window is Tauri, with a TypeScript UI |
+| [0004](0004-pixijs-draws-the-map.md) | PixiJS draws the map, with our own shaders |
+| [0005](0005-our-own-layout.md) | Our own layout: computed once, then left alone |
+| [0006](0006-memory-and-sqlite.md) | The graph lives in memory, with SQLite on disk |
+| [0007](0007-read-git-with-gix.md) | Read Git with `gix`, change it with `git` |
+| [0008](0008-our-own-lsp-client.md) | Our own language server client |
+| [0009](0009-csharp-through-roslyn.md) | C# through Roslyn's own language server |
+| [0010](0010-vue-through-content-mappers.md) | Vue through TypeScript's content mappers |
+| [0011](0011-what-a-typescript-map-is-made-of.md) | What a TypeScript map is made of |

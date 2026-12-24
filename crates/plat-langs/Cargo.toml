@@ -1,0 +1,24 @@
+[package]
+name = "plat-langs"
+description = "What is specific to each language: which server to run, and how."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+camino.workspace = true
+futures-util.workspace = true
+plat-lsp.workspace = true
+plat-model.workspace = true
+plat-syntax.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

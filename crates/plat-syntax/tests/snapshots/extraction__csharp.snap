@@ -1,0 +1,123 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"csharp.cs\")"
+---
+clean parse: true
+
+declarations
+    7-122 Module               Shop/Core/Orders/
+    9-70  Type(Class)          Shop/Core/Orders/Order#
+   15-15  Field                Shop/Core/Orders/Order#_lines.
+   16-16  Field                Shop/Core/Orders/Order#Limit.
+   18-18  Field                Shop/Core/Orders/Order#Changed.
+   20-21  Field                Shop/Core/Orders/Order#State.
+   23-23  Field                Shop/Core/Orders/Order#Total.
+   25-29  Field                Shop/Core/Orders/Order#ShipTo.
+   31-31  Callable(Method)     Shop/Core/Orders/Order#Order().
+   33-33  Callable(Method)     Shop/Core/Orders/Order#`~`().
+   36-36  Callable(Method)     Shop/Core/Orders/Order#this().
+   38-54  Callable(Method)     Shop/Core/Orders/Order#PayAsync().
+   53-53  Callable(Function)   Shop/Core/Orders/Order#PayAsync().Next().
+   57-65  Callable(Method)     Shop/Core/Orders/Order#Reprice().
+   67-67  Callable(Method)     Shop/Core/Orders/Order#`+`().
+   69-69  Callable(Method)     Shop/Core/Orders/Order#implicit().
+   72-76  Type(Class)          Shop/Core/Orders/OrderLine#
+   72-72  Field                Shop/Core/Orders/OrderLine#Sku.
+   72-72  Field                Shop/Core/Orders/OrderLine#Count.
+   74-74  Field                Shop/Core/Orders/OrderLine#Price.
+   75-75  Field                Shop/Core/Orders/OrderLine#Total.
+   78-78  Type(Struct)         Shop/Core/Orders/Address#
+   78-78  Field                Shop/Core/Orders/Address#City.
+   80-84  Type(Enum)           Shop/Core/Orders/OrderState#
+   82-82  Field                Shop/Core/Orders/OrderState#Open.
+   83-83  Field                Shop/Core/Orders/OrderState#Paid.
+   86-89  Type(Interface)      Shop/Core/Orders/IPriced#
+   88-88  Callable(Method)     Shop/Core/Orders/IPriced#Reprice().
+   91-95  Type(Class)          Shop/Core/Orders/Result#
+   94-94  Callable(Method)     Shop/Core/Orders/Result#Ok().
+   97-108 Type(Class)          Shop/Core/Orders/`Result<>`#
+   99-99  Field                Shop/Core/Orders/`Result<>`#Value.
+  101-107 Callable(Method)     Shop/Core/Orders/`Result<>`#Describe().
+  110-110 Type(Alias)          Shop/Core/Orders/`Handler<>`#
+  112-122 Type(Class)          Shop/Core/Orders/OrderExtensions#
+  115-115 Callable(Method)     Shop/Core/Orders/OrderExtensions#Dump().
+  120-120 Callable(Method)     Shop/Core/Orders/OrderExtensions#IsPaid().
+
+references
+  2:24   Import       Rounding             in (file)
+  3:32   Import       IPriceRule           in (file)
+  5:12   Decorate     InternalsVisibleTo   in (file)
+  12:2   Decorate     Table                in Shop/Core/Orders/Order#
+  12:19  Decorate     Serializable         in Shop/Core/Orders/Order#
+  13:38  Extends      Entity               in Shop/Core/Orders/Order#
+  13:50  Implements   IPriced              in Shop/Core/Orders/Order#
+  13:66  Implements   IExport              in Shop/Core/Orders/Order#
+  13:74  TypeUse      Order                in Shop/Core/Orders/Order#
+  15:22  TypeUse      List                 in Shop/Core/Orders/Order#_lines.
+  15:27  TypeUse      OrderLine            in Shop/Core/Orders/Order#_lines.
+  15:47  Instantiate  new                  in Shop/Core/Orders/Order#_lines.
+  18:18  TypeUse      EventHandler         in Shop/Core/Orders/Order#Changed.
+  21:12  TypeUse      OrderState           in Shop/Core/Orders/Order#State.
+  23:36  Call         Sum                  in Shop/Core/Orders/Order#Total.
+  25:12  TypeUse      Address              in Shop/Core/Orders/Order#ShipTo.
+  27:27  Call         Lookup               in Shop/Core/Orders/Order#ShipTo.
+  28:15  Write        _shipTo              in Shop/Core/Orders/Order#ShipTo.
+  28:41  Call         Invoke               in Shop/Core/Orders/Order#ShipTo.
+  31:22  Call         this                 in Shop/Core/Orders/Order#Order().
+  33:17  Call         Release              in Shop/Core/Orders/Order#`~`().
+  36:12  TypeUse      OrderLine            in Shop/Core/Orders/Order#this().
+  38:18  TypeUse      Task                 in Shop/Core/Orders/Order#PayAsync().
+  38:23  TypeUse      Result               in Shop/Core/Orders/Order#PayAsync().
+  38:30  TypeUse      Receipt              in Shop/Core/Orders/Order#PayAsync().
+  38:59  TypeUse      TGateway             in Shop/Core/Orders/Order#PayAsync().
+  38:77  TypeUse      Rule                 in Shop/Core/Orders/Order#PayAsync().
+  38:95  TypeUse      Coupon               in Shop/Core/Orders/Order#PayAsync().
+  39:26  TypeUse      IGateway             in Shop/Core/Orders/Order#PayAsync().
+  41:52  TypeUse      Offline              in Shop/Core/Orders/Order#PayAsync().
+  43:23  Instantiate  InvalidOperationException in Shop/Core/Orders/Order#PayAsync().
+  46:30  Call         Aggregate            in Shop/Core/Orders/Order#PayAsync().
+  46:45  Call         Apply                in Shop/Core/Orders/Order#PayAsync().
+  46:83  Call         Apply                in Shop/Core/Orders/Order#PayAsync().
+  46:95  Call         Rounded              in Shop/Core/Orders/Order#PayAsync().
+  47:37  Call         ChargeAsync          in Shop/Core/Orders/Order#PayAsync().
+  47:49  TypeUse      Receipt              in Shop/Core/Orders/Order#PayAsync().
+  47:69  TypeUse      Receipt              in Shop/Core/Orders/Order#PayAsync().
+  48:9   Write        State                in Shop/Core/Orders/Order#PayAsync().
+  49:14  Write        Attempts             in Shop/Core/Orders/Order#PayAsync().
+  50:13  Call         Log                  in Shop/Core/Orders/Order#PayAsync().
+  51:23  Call         Ok                   in Shop/Core/Orders/Order#PayAsync().
+  51:42  Write        Number               in Shop/Core/Orders/Order#PayAsync().
+  51:51  Call         Next                 in Shop/Core/Orders/Order#PayAsync().
+  53:42  Call         Increment            in Shop/Core/Orders/Order#PayAsync().Next().
+  57:10  TypeUse      IPriced              in Shop/Core/Orders/Order#Reprice().
+  57:26  TypeUse      IReadOnlyDictionary  in Shop/Core/Orders/Order#Reprice().
+  59:18  TypeUse      OrderLine            in Shop/Core/Orders/Order#Reprice().
+  61:18  Write        Price                in Shop/Core/Orders/Order#Reprice().
+  64:10  Write        _discount            in Shop/Core/Orders/Order#Reprice().
+  64:21  Write        Note                 in Shop/Core/Orders/Order#Reprice().
+  67:19  TypeUse      Order                in Shop/Core/Orders/Order#`+`().
+  67:36  TypeUse      Order                in Shop/Core/Orders/Order#`+`().
+  67:48  TypeUse      OrderLine            in Shop/Core/Orders/Order#`+`().
+  67:73  Call         Add                  in Shop/Core/Orders/Order#`+`().
+  69:41  TypeUse      Order                in Shop/Core/Orders/Order#implicit().
+  82:6   Decorate     Display              in Shop/Core/Orders/OrderState#Open.
+  86:28  Extends      IEntity              in Shop/Core/Orders/IPriced#
+  86:44  Extends      IExport              in Shop/Core/Orders/IPriced#
+  88:18  TypeUse      IReadOnlyDictionary  in Shop/Core/Orders/IPriced#Reprice().
+  94:19  TypeUse      Result               in Shop/Core/Orders/Result#Ok().
+  94:26  TypeUse      T                    in Shop/Core/Orders/Result#Ok().
+  94:35  TypeUse      T                    in Shop/Core/Orders/Result#Ok().
+  94:51  Instantiate  Result               in Shop/Core/Orders/Result#Ok().
+  94:58  TypeUse      T                    in Shop/Core/Orders/Result#Ok().
+  94:63  Write        Value                in Shop/Core/Orders/Result#Ok().
+  97:26  Extends      Result               in Shop/Core/Orders/`Result<>`#
+  99:21  TypeUse      T                    in Shop/Core/Orders/`Result<>`#Value.
+  103:9  TypeUse      Result               in Shop/Core/Orders/`Result<>`#Describe().
+  104:9  TypeUse      OrderLine            in Shop/Core/Orders/`Result<>`#Describe().
+  105:9  TypeUse      Address              in Shop/Core/Orders/`Result<>`#Describe().
+  106:17 Call         Format               in Shop/Core/Orders/`Result<>`#Describe().
+  110:17 TypeUse      Task                 in Shop/Core/Orders/`Handler<>`#
+  110:41 TypeUse      TEvent               in Shop/Core/Orders/`Handler<>`#
+  115:34 TypeUse      Order                in Shop/Core/Orders/OrderExtensions#Dump().
+  115:58 Call         WriteLine            in Shop/Core/Orders/OrderExtensions#Dump().
+  118:15 TypeUse      Order                in Shop/Core/Orders/OrderExtensions#

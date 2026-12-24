@@ -1,0 +1,35 @@
+[package]
+name = "xtask"
+description = "Developer tasks. Run with `cargo xtask`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+camino.workspace = true
+plat-engine.workspace = true
+plat-langs.workspace = true
+plat-lsp.workspace = true
+plat-model.workspace = true
+plat-syntax.workspace = true
+# Must match the version `scip` was generated with.
+protobuf.workspace = true
+scip.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+dunce.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"

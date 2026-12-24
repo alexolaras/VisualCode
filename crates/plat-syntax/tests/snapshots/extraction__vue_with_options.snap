@@ -1,0 +1,26 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"options.vue\")"
+---
+clean parse: true
+
+declarations
+    1-7   Callable(Function)   template().
+   17-19  Callable(Function)   data().
+   21-23  Callable(Function)   title().
+   26-28  Callable(Function)   id().
+   31-33  Callable(Function)   open().
+   34-34  Callable(Function)   load().
+
+references
+  2:35   Call         open                 in template().
+  3:6    Render       card-title           in template().
+  3:24   Call         title                in template().
+  3:36   Call         $t                   in template().
+  4:44   Write        value                in template().
+  10:8   Import       CardTitle            in (file)
+  11:10  Import       save                 in (file)
+  22:28  Call         toString             in title().
+  27:18  Call         load                 in id().
+  32:13  Call         save                 in open().
+  34:29  Call         fetchCard            in load().

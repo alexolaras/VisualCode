@@ -1,0 +1,102 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"rust.rs\")"
+---
+clean parse: true
+
+declarations
+    8-17  Type(Struct)         Searcher#
+   13-14  Field                Searcher#matcher.
+   15-15  Field                Searcher#lines.
+   16-16  Field                Searcher#seen.
+   19-19  Type(Struct)         Pair#
+   21-25  Type(Enum)           Outcome#
+   22-22  Field                Outcome#Found.
+   23-23  Field                Outcome#Missing.
+   23-23  Field                Outcome#Missing.reason.
+   24-24  Field                Outcome#Skipped.
+   27-34  Type(Trait)          Matcher#
+   28-28  Type(Alias)          Matcher#Error#
+   29-29  Value                Matcher#LIMIT=
+   30-30  Callable(Method)     Matcher#find().
+   31-33  Callable(Method)     Matcher#is_match().
+   37-40  Callable(Method)     Searcher#new().
+   42-47  Callable(Method)     Searcher#guess().
+   43-45  Callable(Function)   Searcher#guess().inner().
+   49-57  Callable(Method)     Searcher#run().
+   61-61  Callable(Method)     Searcher#[Drop]drop().
+   65-67  Callable(Method)     Outcome#[`From<std::io::Error>`]from().
+   71-73  Callable(Method)     Outcome#[`From<fmt::Error>`]from().
+   76-80  Macro                twice!
+   82-82  Value                GLOBAL=
+   84-84  Type(Alias)          Alias#
+   86-94  Module               tests/
+   90-93  Callable(Function)   tests/works().
+
+references
+  2:24   Import       self                 in (file)
+  2:30   Import       HashMap              in (file)
+  2:57   Import       Entry                in (file)
+  3:18   Import       Sink                 in (file)
+  4:5    Import       super                in (file)
+  12:28  TypeUse      Matcher              in Searcher#
+  14:14  TypeUse      M                    in Searcher#matcher.
+  15:23  TypeUse      Vec                  in Searcher#lines.
+  16:11  TypeUse      Map                  in Searcher#seen.
+  16:15  TypeUse      String               in Searcher#seen.
+  22:11  TypeUse      T                    in Outcome#Found.
+  23:23  TypeUse      String               in Outcome#Missing.reason.
+  27:20  Extends      Clone                in Matcher#
+  27:38  Extends      Debug                in Matcher#
+  27:46  Extends      Into                 in Matcher#
+  27:51  TypeUse      String               in Matcher#
+  30:35  TypeUse      Option               in Matcher#find().
+  32:14  Call         find                 in Matcher#is_match().
+  32:25  Call         is_some              in Matcher#is_match().
+  36:13  TypeUse      Matcher              in (file)
+  36:22  TypeUse      Searcher             in (file)
+  36:35  TypeUse      M                    in (file)
+  37:25  TypeUse      M                    in Searcher#new().
+  38:21  TypeUse      Vec                  in Searcher#new().
+  38:34  Call         with_capacity        in Searcher#new().
+  38:54  Call         guess                in Searcher#new().
+  39:9   Instantiate  Searcher             in Searcher#new().
+  39:47  Call         new                  in Searcher#new().
+  46:9   Call         inner                in Searcher#guess().
+  50:51  TypeUse      Sink                 in Searcher#run().
+  50:60  TypeUse      Result               in Searcher#run().
+  50:74  TypeUse      Error                in Searcher#run().
+  51:20  Call         clear                in Searcher#run().
+  52:14  Write        count                in Searcher#run().
+  53:14  Write        count                in Searcher#run().
+  54:9   Macro        assert_eq            in Searcher#run().
+  54:25  Call         guess                in Searcher#run().
+  54:76  Call         name                 in Searcher#run().
+  55:9   Macro        println              in Searcher#run().
+  55:41  Call         some_fn              in Searcher#run().
+  56:9   Call         Ok                   in Searcher#run().
+  60:9   TypeUse      Matcher              in (file)
+  60:18  Implements   Drop                 in (file)
+  60:27  TypeUse      Searcher             in (file)
+  60:40  TypeUse      M                    in (file)
+  64:6   Implements   From                 in (file)
+  64:20  TypeUse      Error                in (file)
+  64:31  TypeUse      Outcome              in (file)
+  64:39  TypeUse      Pair                 in (file)
+  65:29  TypeUse      Error                in Outcome#[`From<std::io::Error>`]from().
+  66:18  Instantiate  Missing              in Outcome#[`From<std::io::Error>`]from().
+  66:42  Call         to_string            in Outcome#[`From<std::io::Error>`]from().
+  70:6   Implements   From                 in (file)
+  70:16  TypeUse      Error                in (file)
+  70:27  TypeUse      Outcome              in (file)
+  70:35  TypeUse      Pair                 in (file)
+  71:21  TypeUse      Error                in Outcome#[`From<fmt::Error>`]from().
+  72:22  Call         missing              in Outcome#[`From<fmt::Error>`]from().
+  82:24  Call         compute              in GLOBAL=
+  83:15  Macro        assert               in (file)
+  84:17  TypeUse      Outcome              in Alias#
+  84:25  TypeUse      Vec                  in Alias#
+  84:29  TypeUse      T                    in Alias#
+  88:9   Import       super                in tests/
+  92:9   Macro        twice                in tests/works().
+  92:16  Call         helper               in tests/works().

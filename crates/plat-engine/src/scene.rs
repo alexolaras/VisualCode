@@ -1,0 +1,211 @@
+use plat_layout::{GRID, Layout, Size, seed};
+use plat_model::{Node, NodeId, NodeKind, Tile, TileBlock, TileWire};
+use rayon::prelude::*;
+
+use crate::{Graph, Wires};
+
+/// How a block looks. `ui/src/map/palette.ts` has a color for each, in the same order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BlockStyle {
+    Package = 1,
+    Folder,
+    File,
+    Type,
+    Callable,
+    Field,
+    Value,
+}
+
+impl BlockStyle {
+    fn of(kind: NodeKind) -> BlockStyle {
+        match kind {
+            NodeKind::Workspace | NodeKind::Package | NodeKind::External => BlockStyle::Package,
+            NodeKind::Folder => BlockStyle::Folder,
+            NodeKind::Module => BlockStyle::File,
+            NodeKind::Type(_) => BlockStyle::Type,
+            NodeKind::Callable(_) | NodeKind::Macro => BlockStyle::Callable,
+            NodeKind::Field => BlockStyle::Field,
+            NodeKind::Value => BlockStyle::Value,
+        }
+    }
+}
+
+/// Places all blocks and returns one tile per container, each before those inside it.
+///
+/// Every scope is laid out on its own and then scaled to fit its container. So what happens in
+/// one scope never moves a block in another, unless the container changes its size.
+pub fn scene(graph: &Graph, wires: &Wires) -> Vec<Tile> {
+    let mut tiles = Vec::new();
+    Scope::place(graph, wires, NodeId::WORKSPACE).pack(graph, wires, None, &mut tiles);
+    tiles
+}
+
+/// A container with its contents in place.
+struct Scope {
+    id: NodeId,
+    frames: Vec<Frame>,
+    layout: Layout,
+    /// The contents of each block, if it has any.
+    contents: Vec<Option<Scope>>,
+}
+
+/// Where a scope lies in the one around it.
+struct Inset {
+    parent: NodeId,
+    x: f64,
+    y: f64,
+    scale: f64,
+}
+
+impl Scope {
+    fn place(graph: &Graph, wires: &Wires, id: NodeId) -> Scope {
+        let children = graph.children(id);
+        let contents: Vec<Option<Scope>> = children
+            .par_iter()
+            .map(|&child| {
+                let full = !graph.children(child).is_empty();
+                full.then(|| Scope::place(graph, wires, child))
+            })
+            .collect();
+        let frame = |(&child, contents): (&NodeId, &Option<Scope>)| match contents {
+            Some(scope) => Frame::around(graph.node(child), scope.layout.size),
+            None => Frame::empty(graph.node(child)),
+        };
+        let frames: Vec<Frame> = children.iter().zip(&contents).map(frame).collect();
+        let sizes: Vec<Size> = frames.iter().map(|frame| frame.size).collect();
+        let ends: Vec<(usize, usize)> = tile_wires(graph, wires, id)
+            .map(|wire| (wire.from as usize, wire.to as usize))
+            .collect();
+        Scope { id, layout: seed(&sizes, &ends), frames, contents }
+    }
+
+    fn pack(self, graph: &Graph, wires: &Wires, inset: Option<Inset>, out: &mut Vec<Tile>) {
+        let Scope { id, frames, layout, contents } = self;
+        let block = |((&id, frame), at): ((&NodeId, &Frame), &plat_layout::Point)| {
+            let node = graph.node(id);
+            TileBlock {
+                x: at.x,
+                y: at.y,
+                width: frame.size.width,
+                height: frame.size.height,
+                title: frame.title,
+                style: BlockStyle::of(node.kind) as u32,
+                id,
+                name: node.name.clone(),
+            }
+        };
+        let blocks = graph.children(id).iter().zip(&frames).zip(&layout.positions).map(block);
+        out.push(Tile {
+            id,
+            parent: inset.as_ref().map(|inset| inset.parent),
+            x: inset.as_ref().map_or(0.0, |inset| inset.x),
+            y: inset.as_ref().map_or(0.0, |inset| inset.y),
+            scale: inset.as_ref().map_or(1.0, |inset| inset.scale),
+            width: layout.size.width,
+            height: layout.size.height,
+            blocks: blocks.collect(),
+            wires: tile_wires(graph, wires, id).collect(),
+        });
+        for ((scope, frame), at) in contents.into_iter().zip(&frames).zip(&layout.positions) {
+            if let Some(scope) = scope {
+                let (x, y, scale) = frame.fit(scope.layout.size);
+                let (x, y) = (f64::from(at.x) + x, f64::from(at.y) + y);
+                scope.pack(graph, wires, Some(Inset { parent: id, x, y, scale }), out);
+            }
+        }
+    }
+}
+
+/// The wires of a scope, with their ends as positions among its blocks.
+fn tile_wires(graph: &Graph, wires: &Wires, id: NodeId) -> impl Iterator<Item = TileWire> {
+    let children = graph.children(id);
+    let position = |id| children.binary_search(&id).expect("wires connect blocks of one scope");
+    wires.get(&id).into_iter().flatten().map(move |wire| TileWire {
+        from: position(wire.from) as u32,
+        to: position(wire.to) as u32,
+        count: wire.count,
+    })
+}
+
+/// The outside of a block.
+struct Frame {
+    size: Size,
+    title: i32,
+}
+
+/// Space between the edge of a container and its contents.
+const MARGIN: i32 = 8;
+const MIN_TITLE: i32 = 32;
+const MAX_TITLE: i32 = 128;
+/// Contents are never drawn larger than this, or their names would rival the container's.
+const MAX_SCALE: f64 = 0.7;
+
+/// Side lengths for containers, a quarter apart. With so few of them, a container keeps its size
+/// while its contents change a little.
+const SIDES: [i32; 18] = [
+    96, 120, 152, 192, 240, 304, 384, 480, 608, 768, 960, 1216, 1536, 1920, 2432, 3072, 3840, 4864,
+];
+
+/// Shapes for containers: up to which width per 100 of height to use it, and the resulting width
+/// and height per 100 of the side.
+const SHAPES: [(i64, i32, i32); 7] = [
+    (42, 59, 168),
+    (60, 71, 141),
+    (85, 84, 119),
+    (120, 100, 100),
+    (170, 119, 84),
+    (240, 141, 71),
+    (i64::MAX, 168, 59),
+];
+
+impl Frame {
+    /// A block without contents. Longer code gets a higher block, but only slowly.
+    fn empty(node: &Node) -> Frame {
+        let height = MIN_TITLE + 16 * (node.lines.max(1).ilog2() as i32 - 1).clamp(0, 6);
+        Frame { size: Size { width: name_width(node, MIN_TITLE, 320), height }, title: MIN_TITLE }
+    }
+
+    /// A block around contents of the given size.
+    fn around(node: &Node, contents: Size) -> Frame {
+        // The side grows with the 3/4 power of the contents: more code takes more room, yet a
+        // package with a thousand files does not dwarf one with ten. This is
+        // `side >= 2 * area.powf(3 / 8)`, in whole numbers so that every machine agrees.
+        let area = contents.width.max(1) as u128 * contents.height.max(1) as u128;
+        let fits = |side: &&i32| (**side as u128 / 2).pow(8) >= area.pow(3);
+        let side = *SIDES.iter().find(fits).unwrap_or(&SIDES[SIDES.len() - 1]);
+
+        let aspect = i64::from(contents.width) * 100 / i64::from(contents.height.max(1));
+        let (_, width, height) =
+            SHAPES.into_iter().find(|&(limit, ..)| aspect < limit).unwrap_or(SHAPES[3]);
+        let title = up_to_grid(side / 8).clamp(MIN_TITLE, MAX_TITLE);
+        let width = up_to_grid(side * width / 100) + 2 * MARGIN;
+        let height = up_to_grid(side * height / 100) + title + MARGIN;
+        let width = width.max(name_width(node, title, side * 3 / 2));
+        Frame { size: Size { width, height }, title }
+    }
+
+    /// Where contents of the given size go, and how much smaller they are drawn: as large as
+    /// fits below the title, and centered there.
+    fn fit(&self, contents: Size) -> (f64, f64, f64) {
+        let [width, height] = [contents.width, contents.height].map(f64::from);
+        let room = (
+            f64::from(self.size.width - 2 * MARGIN),
+            f64::from(self.size.height - self.title - MARGIN),
+        );
+        let scale = (room.0 / width).min(room.1 / height).min(MAX_SCALE);
+        let x = f64::from(MARGIN) + (room.0 - scale * width) / 2.0;
+        let y = f64::from(self.title) + (room.1 - scale * height) / 2.0;
+        (x, y, scale)
+    }
+}
+
+/// How wide a block has to be to show its name. Letters are half as high as the title, and a bit
+/// more than half as wide as they are high.
+fn name_width(node: &Node, title: i32, limit: i32) -> i32 {
+    let letters = node.name.chars().count().min(200) as i32;
+    up_to_grid(letters * title * 10 / 32 + title * 5 / 8).clamp(120, limit.max(120))
+}
+
+fn up_to_grid(length: i32) -> i32 {
+    (length + GRID - 1).div_euclid(GRID) * GRID
+}

@@ -1,0 +1,376 @@
+import { Application, Container, Graphics } from 'pixi.js';
+import { between, type Camera, overview, pan, pointAt, zoomAt } from './camera';
+import { Letters } from './letters';
+import { BACKGROUND, SELECTION } from './palette';
+import { Materials, ScopeView } from './scope-view';
+import { nameOf, type Tile } from './tile';
+
+/** Scopes that keep their names after they leave the screen. */
+const NAMES_KEPT = 200;
+
+/** A press that moves less than this many pixels is a click. */
+const CLICK = 4;
+/** How long it takes to fly somewhere, in milliseconds. */
+const FLIGHT = 450;
+
+/** A block, by the scope it is in and its position there. */
+interface Place {
+  scope: ScopeView;
+  block: number;
+}
+
+/** The map: a canvas that draws scopes and lets people move around. */
+export class MapView {
+  #app: Application;
+  #materials = new Materials(new Letters());
+  /** By container. The outermost is the first. */
+  #scopes = new Map<number, ScopeView>();
+  /** One for each depth, so that contents are drawn on top of their containers. */
+  #layers: Container[] = [];
+  /** What the last picture was made of. */
+  #shown = new Set<ScopeView>();
+  /** Scopes with names, the one seen longest ago first. */
+  #named = new Set<ScopeView>();
+  #camera: Camera = { x: 0, y: 0, zoom: 1 };
+  /** Whether anyone moved the map since all of it was shown. */
+  #moved = false;
+  #maxZoom = 1;
+  #selected: Place | undefined;
+  #frame = new Graphics();
+  #flight = 0;
+  /** Called with the names of the selected block and those around it, outermost first. */
+  onSelect: (path: string[]) => void = () => {};
+  #scheduled: number | undefined;
+  #listeners = new AbortController();
+
+  static async create(parent: HTMLElement): Promise<MapView> {
+    const app = new Application();
+    await app.init({
+      preference: 'webgl',
+      background: BACKGROUND,
+      resizeTo: parent,
+      resolution: window.devicePixelRatio,
+      autoDensity: true,
+      // The shaders smooth their own edges, which costs less.
+      antialias: false,
+      // The map draws when something changes, not all the time.
+      autoStart: false,
+      sharedTicker: false,
+    });
+    parent.append(app.canvas);
+    return new MapView(app);
+  }
+
+  private constructor(app: Application) {
+    this.#app = app;
+    this.#layer(0);
+    app.renderer.on('resize', () => {
+      if (!this.#moved) {
+        this.showAll();
+      }
+      this.#schedule();
+    });
+    this.#followPointer(app.canvas);
+  }
+
+  destroy() {
+    this.#listeners.abort();
+    if (this.#scheduled !== undefined) {
+      cancelAnimationFrame(this.#scheduled);
+    }
+    this.#app.destroy({ removeView: true }, { children: true });
+  }
+
+  /** The size of the canvas in CSS pixels. */
+  get screen() {
+    const { width, height } = this.#app.screen;
+    return { width, height };
+  }
+
+  get canvas(): HTMLCanvasElement {
+    return this.#app.canvas;
+  }
+
+  get camera(): Camera {
+    return this.#camera;
+  }
+
+  set camera(camera: Camera) {
+    cancelAnimationFrame(this.#flight);
+    this.#camera = camera;
+    this.#moved = true;
+    this.#schedule();
+  }
+
+  get scopes(): readonly ScopeView[] {
+    return [...this.#scopes.values()];
+  }
+
+  /**
+   * Shows these scopes instead of what was there before. Each must come after the one around it.
+   *
+   * Anyone who has moved the map keeps looking at the same container, even if it is now
+   * somewhere else.
+   */
+  show(tiles: readonly Tile[]) {
+    const before = this.#moved ? this.#scopeInTheMiddle() : undefined;
+    const selected = this.#selected && idOf(this.#selected);
+    this.#selected = undefined;
+    for (const scope of this.#scopes.values()) {
+      scope.destroy();
+    }
+    this.#scopes.clear();
+    this.#shown.clear();
+    this.#named.clear();
+    for (const tile of tiles) {
+      const around = tile.parent === undefined ? undefined : this.#scopes.get(tile.parent);
+      if (tile.parent !== undefined && !around) {
+        throw new Error(`scope ${tile.id} arrived before scope ${tile.parent}, which contains it`);
+      }
+      this.#scopes.set(tile.id, new ScopeView(tile, around, this.#materials));
+    }
+    // Close enough to read the smallest names easily.
+    this.#maxZoom = 3 / Math.min(1, ...tiles.map(({ id }) => this.#scopes.get(id)?.scale ?? 1));
+    if (selected !== undefined) {
+      this.#select(this.#find(selected));
+    }
+    const after = before && this.#scopes.get(before.tile.id);
+    if (before && after) {
+      this.camera = sameView(this.#camera, before, after);
+    } else {
+      this.showAll();
+    }
+  }
+
+  showAll() {
+    const [root] = this.#scopes.values();
+    if (root && root.tile.ids.length > 0) {
+      this.camera = overview({ x: 0, y: 0, ...sizeOf(root) }, this.screen);
+      this.#moved = false;
+    }
+  }
+
+  /** Draws the current state at once. Tells whether names are still missing. */
+  draw(): boolean {
+    const shown = new Set<ScopeView>();
+    let missing: ScopeView | undefined;
+    let left = 0;
+    const visit = (scope: ScopeView) => {
+      const visibility = scope.visibility(this.#camera, this.screen);
+      if (visibility === 0) {
+        // Its contents are even smaller, and just as far away.
+        return;
+      }
+      shown.add(scope);
+      scope.show(this.#camera, this.screen, visibility, this.#layer(scope.depth));
+      if (scope === this.#selected?.scope && !this.#shown.has(scope)) {
+        // Its wires can only be brought out once it is there.
+        scope.highlight(this.#selected.block);
+      }
+      const readable = scope.namesAreReadable(this.#camera);
+      scope.namesVisible = readable;
+      if (readable && scope.hasNames) {
+        // Moves it to the end, away from the scopes that lose their names first.
+        this.#named.delete(scope);
+        this.#named.add(scope);
+      } else if (readable) {
+        missing ??= scope;
+        left++;
+      }
+      scope.inside.forEach(visit);
+    };
+    const [root] = this.#scopes.values();
+    if (root) {
+      visit(root);
+    }
+    for (const scope of this.#shown) {
+      if (!shown.has(scope)) {
+        scope.hide();
+      }
+    }
+    this.#shown = shown;
+    // One scope per frame keeps the movement smooth. Names appear within a moment.
+    if (missing) {
+      missing.buildNames();
+      this.#named.add(missing);
+      const [oldest] = this.#named;
+      if (this.#named.size > NAMES_KEPT) {
+        oldest.dropNames();
+        this.#named.delete(oldest);
+      }
+    }
+    this.#drawFrame();
+    this.#app.render();
+    return left > 1;
+  }
+
+  #layer(depth: number): Container {
+    while (this.#layers.length <= depth) {
+      this.#layers.push(this.#app.stage.addChild(new Container()));
+      // Always on top.
+      this.#app.stage.addChild(this.#frame);
+    }
+    return this.#layers[depth];
+  }
+
+  /** Moves the camera somewhere else in a way that people can follow. */
+  #flyTo(target: Camera) {
+    const from = this.#camera;
+    const started = performance.now();
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const step = () => {
+      const progress = calm ? 1 : Math.min(1, (performance.now() - started) / FLIGHT);
+      this.camera = between(from, target, progress * progress * (3 - 2 * progress));
+      if (progress < 1) {
+        this.#flight = requestAnimationFrame(step);
+      }
+    };
+    step();
+  }
+
+  #find(id: number): Place | undefined {
+    for (const scope of this.#scopes.values()) {
+      const block = scope.tile.ids.indexOf(id);
+      if (block >= 0) {
+        return { scope, block };
+      }
+    }
+    return undefined;
+  }
+
+  /** The innermost block that can be seen at a point on the screen. */
+  #blockAt(screenX: number, screenY: number): Place | undefined {
+    const { x, y } = pointAt(this.#camera, this.screen, screenX, screenY);
+    let found: Place | undefined;
+    let [scope]: (ScopeView | undefined)[] = [...this.#scopes.values()];
+    // Contents that only begin to appear are not what people click on.
+    while (scope && scope.visibility(this.#camera, this.screen) >= 0.5) {
+      const block = scope.blockAt(x, y);
+      if (block === undefined) {
+        break;
+      }
+      found = { scope, block };
+      const id = idOf(found);
+      scope = scope.inside.find((inside) => inside.tile.id === id);
+    }
+    return found;
+  }
+
+  #select(place: Place | undefined) {
+    this.#selected?.scope.highlight(undefined);
+    this.#selected = place;
+    place?.scope.highlight(place.block);
+    const path: string[] = [];
+    for (let next = place; next; next = this.#find(next.scope.tile.id)) {
+      path.unshift(nameOf(next.scope.tile, next.block));
+    }
+    this.onSelect(path);
+    this.#schedule();
+  }
+
+  #drawFrame() {
+    this.#frame.clear();
+    if (this.#selected && this.#shown.has(this.#selected.scope)) {
+      const { scope, block } = this.#selected;
+      const { x, y, width, height } = scope.areaOf(block);
+      const { zoom } = this.#camera;
+      const left = (x - this.#camera.x) * zoom + this.screen.width / 2;
+      const top = (y - this.#camera.y) * zoom + this.screen.height / 2;
+      this.#frame.roundRect(left, top, width * zoom, height * zoom, 3);
+      this.#frame.stroke({ width: 2, color: SELECTION });
+    }
+  }
+
+  /** The innermost open scope at the center of the screen. */
+  #scopeInTheMiddle(): ScopeView | undefined {
+    const { x, y } = this.#camera;
+    let [found] = this.#scopes.values();
+    for (let next = found; next; ) {
+      found = next;
+      next = found.inside.find((scope) => this.#shown.has(scope) && scope.contains(x, y)) as ScopeView;
+    }
+    return found;
+  }
+
+  #schedule() {
+    this.#scheduled ??= requestAnimationFrame(() => {
+      this.#scheduled = undefined;
+      if (this.draw()) {
+        this.#schedule();
+      }
+    });
+  }
+
+  #followPointer(canvas: HTMLCanvasElement) {
+    const { signal } = this.#listeners;
+    let pressed = { x: 0, y: 0 };
+    canvas.addEventListener(
+      'pointerdown',
+      (event) => {
+        canvas.setPointerCapture(event.pointerId);
+        pressed = { x: event.offsetX, y: event.offsetY };
+      },
+      { signal },
+    );
+    canvas.addEventListener(
+      'pointerup',
+      ({ offsetX, offsetY }) => {
+        if (Math.hypot(offsetX - pressed.x, offsetY - pressed.y) < CLICK) {
+          this.#select(this.#blockAt(offsetX, offsetY));
+        }
+      },
+      { signal },
+    );
+    canvas.addEventListener(
+      'dblclick',
+      ({ offsetX, offsetY }) => {
+        const place = this.#blockAt(offsetX, offsetY);
+        const [root] = this.#scopes.values();
+        const area = place ? place.scope.areaOf(place.block) : { x: 0, y: 0, ...sizeOf(root) };
+        const { x, y, zoom } = overview(area, this.screen);
+        this.#flyTo({ x, y, zoom: Math.min(zoom, this.#maxZoom) });
+      },
+      { signal },
+    );
+    canvas.addEventListener(
+      'pointermove',
+      (event) => {
+        if (canvas.hasPointerCapture(event.pointerId)) {
+          this.camera = pan(this.#camera, event.movementX, event.movementY);
+        }
+      },
+      { signal },
+    );
+    canvas.addEventListener(
+      'wheel',
+      (event) => {
+        event.preventDefault();
+        // Pinching on a touchpad arrives as a wheel with the control key, in smaller steps.
+        const speed = event.ctrlKey ? 0.01 : 0.0015;
+        const factor = Math.exp(-event.deltaY * speed);
+        this.camera = zoomAt(this.#camera, this.screen, event.offsetX, event.offsetY, factor, this.#maxZoom);
+      },
+      { signal, passive: false },
+    );
+  }
+}
+
+const idOf = ({ scope, block }: Place) => scope.tile.ids[block];
+
+const sizeOf = ({ tile }: ScopeView) => ({ width: tile.width, height: tile.height });
+
+/** Where to look to see one scope the way the camera showed another. */
+export function sameView(
+  camera: Camera,
+  before: Pick<ScopeView, 'x' | 'y' | 'scale' | 'tile'>,
+  after: Pick<ScopeView, 'x' | 'y' | 'scale' | 'tile'>,
+): Camera {
+  const size = ({ scale, tile }: typeof before) => scale * Math.sqrt(tile.width * tile.height);
+  const across = (camera.x - before.x) / (before.scale * before.tile.width);
+  const down = (camera.y - before.y) / (before.scale * before.tile.height);
+  return {
+    x: after.x + across * after.scale * after.tile.width,
+    y: after.y + down * after.scale * after.tile.height,
+    zoom: (camera.zoom * size(before)) / size(after),
+  };
+}

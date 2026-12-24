@@ -1,0 +1,88 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"typescript.ts\")"
+---
+clean parse: true
+
+declarations
+    6-12  Type(Interface)      LoaderOptions#
+    8-8   Field                LoaderOptions#root.
+    9-9   Field                LoaderOptions#quoted-name.
+   10-10  Callable(Method)     LoaderOptions#onLoad().
+   11-11  Field                LoaderOptions#nested.
+   14-14  Type(Alias)          Result#
+   15-15  Type(Alias)          Shape#
+   15-15  Field                Shape#kind.
+   15-15  Field                Shape#size.
+   17-20  Type(Enum)           Mode#
+   18-18  Field                Mode#Fast.
+   19-19  Field                Mode#Safe.
+   22-22  Callable(Function)   ambient().
+   23-25  Module               `virtual:env`/
+   26-28  Module               Util/
+   27-27  Callable(Function)   Util/deep().
+   30-30  Callable(Function)   overload().
+   31-31  Callable(Function)   overload().
+   32-35  Callable(Function)   overload().
+   33-33  Callable(Function)   overload().local().
+   37-60  Type(Class)          Loader#
+   38-38  Field                Loader#`#count`.
+   39-39  Field                Loader#cache.
+   40-40  Callable(Method)     Loader#handler().
+   42-46  Callable(Method)     Loader#constructor().
+   48-53  Callable(Method)     Loader#load().
+   55-55  Callable(Method)     Loader#size().
+   56-58  Callable(Method)     Loader#`[Symbol.toStringTag]`().
+   59-59  Callable(Method)     Loader#`#secret`().
+   62-62  Callable(Function)   createLoader().
+   63-72  Value                actionSave=
+   65-68  Callable(Function)   actionSave=perform().
+   69-71  Callable(Function)   actionSave=keyTest().
+   74-74  Value                c=
+   75-75  Value                counter=
+   76-76  Type(Class)          default#
+   82-82  Callable(Function)   lazy().
+
+references
+  1:8    Import       fs                   in (file)
+  1:14   Import       readFile             in (file)
+  1:37   Import       Stats                in (file)
+  2:13   Import       path                 in (file)
+  3:10   Import       helper               in (file)
+  4:16   Import       ./all                in (file)
+  7:40   Extends      Base                 in LoaderOptions#
+  7:49   Extends      Other                in LoaderOptions#
+  14:44  TypeUse      T                    in Result#
+  14:70  TypeUse      Error                in Result#
+  34:3   Call         local                in overload().
+  37:40  TypeUse      Shape                in Loader#
+  37:55  Extends      EventEmitter         in Loader#
+  37:79  Implements   Disposable           in Loader#
+  37:94  Implements   Closer               in Loader#
+  37:101 TypeUse      T                    in Loader#
+  39:18  TypeUse      Map                  in Loader#cache.
+  39:30  TypeUse      T                    in Loader#cache.
+  39:39  Instantiate  Map                  in Loader#cache.
+  40:21  TypeUse      Event                in Loader#handler().
+  40:36  Call         emit                 in Loader#handler().
+  42:41  TypeUse      LoaderOptions        in Loader#constructor().
+  44:18  Write        root                 in Loader#constructor().
+  44:30  Call         join                 in Loader#constructor().
+  45:12  Write        #count               in Loader#constructor().
+  48:4   Decorate     memoize              in Loader#load().
+  49:4   Decorate     log                  in Loader#load().
+  50:29  TypeUse      Promise              in Loader#load().
+  50:37  TypeUse      T                    in Loader#load().
+  51:25  Call         read                 in Loader#load().
+  52:12  Call         parse                in Loader#load().
+  52:18  TypeUse      T                    in Loader#load().
+  52:27  Call         local                in Loader#load().
+  62:39  TypeUse      LoaderOptions        in createLoader().
+  62:61  Instantiate  Concrete             in createLoader().
+  63:27  Call         register             in actionSave=
+  67:18  Call         nested               in actionSave=perform().
+  73:18  Call         createPair           in (file)
+  79:9   Import       ./polyfill           in (file)
+  80:26  Import       ./legacy             in (file)
+  81:26  Import       ./shapes             in (file)
+  82:35  Import       ./lazy               in lazy().

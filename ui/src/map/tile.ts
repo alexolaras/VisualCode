@@ -1,0 +1,81 @@
+/**
+ * One scope: the blocks inside a container and the wires between them.
+ *
+ * The arrays are views into the message, so reading a tile copies nothing.
+ */
+export interface Tile {
+  /** The container. */
+  id: number;
+  /** The scope in which the container is one of the blocks. */
+  parent: number | undefined;
+  /** Where the inner canvas lies in the parent scope, and how much smaller it is drawn. */
+  x: number;
+  y: number;
+  scale: number;
+  /** Size of the inner canvas, in its own coordinates. */
+  width: number;
+  height: number;
+  /** x, y, width, height of each block. */
+  rects: Int32Array;
+  /** Height of the strip at the top of each block that holds its name. */
+  titles: Int32Array;
+  styles: Uint32Array;
+  /** The id of each block. If it has contents, they are in the tile with that id. */
+  ids: Uint32Array;
+  /** from, to, count of each wire. */
+  wires: Uint32Array;
+  /** Where the name of each block ends in `text`. */
+  nameEnds: Uint32Array;
+  text: Uint8Array;
+}
+
+const MAGIC = 0x32544c50; // "PLT2"
+const HEADER = 64;
+const NO_PARENT = 0xffffffff;
+
+/** Reads all tiles in a message. The format is described at `Tile::encode` in plat-model. */
+export function readTiles(message: ArrayBuffer): Tile[] {
+  const view = new DataView(message);
+  const tiles: Tile[] = [];
+  let start = 0;
+  while (start < message.byteLength) {
+    const word = (offset: number) => view.getUint32(start + offset, true);
+    const real = (offset: number) => view.getFloat64(start + offset, true);
+    if (word(0) !== MAGIC) {
+      throw new Error(`no tile at byte ${start} of the message`);
+    }
+    const parent = word(12);
+    const blocks = word(48);
+    const wires = word(52);
+    let at = start + HEADER;
+    const next = (bytes: number) => {
+      at += bytes;
+      return at - bytes;
+    };
+    tiles.push({
+      id: word(8),
+      parent: parent === NO_PARENT ? undefined : parent,
+      x: real(16),
+      y: real(24),
+      scale: real(32),
+      width: word(40),
+      height: word(44),
+      rects: new Int32Array(message, next(blocks * 16), blocks * 4),
+      titles: new Int32Array(message, next(blocks * 4), blocks),
+      styles: new Uint32Array(message, next(blocks * 4), blocks),
+      ids: new Uint32Array(message, next(blocks * 4), blocks),
+      nameEnds: new Uint32Array(message, next(blocks * 4), blocks),
+      wires: new Uint32Array(message, next(wires * 12), wires * 3),
+      text: new Uint8Array(message, at, word(56)),
+    });
+    start += word(4);
+  }
+  return tiles;
+}
+
+const utf8 = new TextDecoder();
+
+export function nameOf(tile: Tile, block: number): string {
+  const start = block === 0 ? 0 : tile.nameEnds[block - 1];
+  return utf8.decode(tile.text.subarray(start, tile.nameEnds[block]));
+}

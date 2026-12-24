@@ -1,0 +1,6 @@
+---
+source: crates/plat-engine/tests/map.rs
+expression: "health.warnings.join(\"\\n\")"
+---
+@shop/web: 2 of 2 dependencies are not installed, so wires are missing. One other package has gaps too.
+One file is not on the map: Python is not supported yet.

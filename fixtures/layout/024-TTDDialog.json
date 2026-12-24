@@ -1,0 +1,31 @@
+{
+  "scope": "packages/excalidraw/components/TTDDialog",
+  "blocks": [
+    {"name":"Chat","width":184,"height":128},
+    {"name":"CodeMirrorEditor.tsx","width":184,"height":168},
+    {"name":"MermaidToExcalidraw.tsx","width":184,"height":152},
+    {"name":"TTDContext.tsx","width":184,"height":96},
+    {"name":"TTDDialog.tsx","width":184,"height":112},
+    {"name":"TTDDialogInput.tsx","width":184,"height":96},
+    {"name":"TTDDialogOutput.tsx","width":184,"height":72},
+    {"name":"TTDDialogPanel.tsx","width":184,"height":88},
+    {"name":"TTDDialogPanels.tsx","width":184,"height":56},
+    {"name":"TTDDialogSubmitShortcut.tsx","width":184,"height":56},
+    {"name":"TTDDialogTab.tsx","width":184,"height":56},
+    {"name":"TTDDialogTabTrigger.tsx","width":184,"height":56},
+    {"name":"TTDDialogTabTriggers.tsx","width":184,"height":56},
+    {"name":"TTDDialogTabs.tsx","width":184,"height":56},
+    {"name":"TTDDialogTrigger.tsx","width":184,"height":56},
+    {"name":"TTDPreviewPanel.tsx","width":184,"height":72},
+    {"name":"TTDWelcomeMessage.tsx","width":184,"height":56},
+    {"name":"TextToDiagram.tsx","width":184,"height":72},
+    {"name":"common.ts","width":184,"height":96},
+    {"name":"hooks","width":184,"height":88},
+    {"name":"mermaid-lang-lite.ts","width":184,"height":72},
+    {"name":"types.ts","width":184,"height":144},
+    {"name":"useTTDChatStorage.ts","width":184,"height":144},
+    {"name":"utils","width":184,"height":112}
+  ],
+  "wires": [[0,3],[0,7],[0,16],[0,21],[0,23],[1,20],[2,5],[2,6],[2,7],[2,8],[2,9],[2,18],[2,21],[2,23],[3,21],[4,2],[4,10],[4,11],[4,12],[4,13],[4,16],[4,17],[4,21],[4,23],[5,1],[6,21],[6,23],[15,6],[15,7],[15,21],[17,0],[17,3],[17,15],[17,18],[17,19],[17,21],[17,22],[17,23],[18,21],[18,23],[19,0],[19,3],[19,18],[19,21],[19,22],[19,23],[22,3],[22,21],[23,21]],
+  "elk": [[960,705],[1234,12],[712,167],[1234,942],[216,409],[960,48],[960,303],[1234,468],[960,223],[960,399],[464,97],[464,1172],[464,177],[464,399],[12,12],[712,476],[1234,1062],[464,797],[960,588],[712,793],[1528,60],[1528,1029],[960,865],[1234,610]]
+}

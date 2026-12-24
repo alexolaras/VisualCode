@@ -1,0 +1,28 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"component.tsx\")"
+---
+clean parse: true
+
+declarations
+    5-5   Type(Alias)          Props#
+    5-5   Field                Props#title.
+    5-5   Field                Props#onClose.
+    7-21  Callable(Function)   Dialog().
+   23-25  Callable(Function)   App().
+   27-29  Value                Memo=
+
+references
+  1:8    Import       React                in (file)
+  1:17   Import       useState             in (file)
+  2:10   Import       Button               in (file)
+  3:13   Import       Icons                in (file)
+  7:44   TypeUse      Props                in Dialog().
+  8:27   Call         useState             in Dialog().
+  10:5   Call         setOpen              in Dialog().
+  11:5   Call         onClose              in Dialog().
+  16:8   Render       Button               in Dialog().
+  17:14  Render       Close                in Dialog().
+  18:8   Render       Generic              in Dialog().
+  24:11  Render       Dialog               in App().
+  27:27  Call         memo                 in Memo=
