@@ -15,7 +15,7 @@ use plat_engine::{
 };
 use plat_langs::{roslyn_program, typescript_program};
 use plat_lsp::{RelPath, ServerSpec};
-use plat_model::{LangId, NodeId, Tile};
+use plat_model::{LangId, NodeId, RefKind, Tile};
 use plat_store::{Saved, Store};
 
 fn manifest(path: &str) -> PathBuf {
@@ -164,6 +164,42 @@ async fn wires_connect_blocks_of_the_same_scope() {
     let answers = resolve(&folder, &[server(LangId::TypeScript)], |_| {}).await;
     insta::assert_snapshot!(list_wires(&folder, &answers));
     assert_eq!(health(&folder, &answers).warnings.len(), 2, "the same as before");
+}
+
+/// What the members in some files implement or override, as `member -> base`.
+async fn overrides(folder: Folder, lang: LangId, within: &str) -> Vec<String> {
+    let map = Map::new(folder, vec![server(lang)], &Saved::default());
+    let map = map.with_answers(&map.search(&[lang], |_| {}).await);
+    let graph = map.graph();
+    let name = |id: NodeId| {
+        format!("{}.{}", graph.node(graph.container(id).unwrap()).name, graph.node(id).name)
+    };
+    let members = graph.ids().filter(|&id| graph.children(id).is_empty());
+    let members = members.filter(|&id| graph.node(id).key.to_string().contains(within));
+    let mut found = Vec::new();
+    for id in members {
+        for relation in map.relations(id).uses {
+            let mut kinds = relation.kinds.keys();
+            if kinds.any(|kind| matches!(kind, RefKind::Implements | RefKind::Override)) {
+                found.push(format!("{} -> {}", name(id), name(relation.other)));
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers` and the .NET 10 SDK"]
+async fn members_lead_to_what_they_implement() {
+    let expected = [
+        "Discount.name -> Rule.name",
+        "Discount.apply -> Rule.apply",
+        "Coupon.apply -> Discount.apply",
+        "gift.apply -> Rule.apply",
+    ];
+    assert_eq!(overrides(folder("ts-mini"), LangId::TypeScript, "rules.ts").await, expected);
+    let expected = ["Discount.Apply -> IPriceRule.Apply"];
+    assert_eq!(overrides(copy("overrides"), LangId::CSharp, "Pricing").await, expected);
 }
 
 #[tokio::test]

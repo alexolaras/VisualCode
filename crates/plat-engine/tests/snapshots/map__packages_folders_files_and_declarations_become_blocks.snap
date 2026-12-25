@@ -2,9 +2,9 @@
 source: crates/plat-engine/tests/map.rs
 expression: "outline(&Graph::new(&folder(\"ts-mini\")))"
 ---
-ts-mini                   Workspace             80  typescript:``:
-  @shop/core              Package               43  typescript:`@shop/core`:
-    cart                  Folder                29  typescript:`@shop/core`:src/cart/
+ts-mini                   Workspace            108  typescript:``:
+  @shop/core              Package               71  typescript:`@shop/core`:
+    cart                  Folder                57  typescript:`@shop/core`:src/cart/
       cart.ts             Module                23  typescript:`@shop/core`:src/cart/`cart.ts`/
         Cart              Type(Class)           20  typescript:`@shop/core`:src/cart/`cart.ts`/Cart#
           #lines          Field                  1  typescript:`@shop/core`:src/cart/`cart.ts`/Cart#`#lines`.
@@ -16,6 +16,19 @@ ts-mini                   Workspace             80  typescript:``:
         Line              Type(Interface)        4  typescript:`@shop/core`:src/cart/`line.ts`/Line#
           price           Field                  1  typescript:`@shop/core`:src/cart/`line.ts`/Line#price.
           count           Field                  1  typescript:`@shop/core`:src/cart/`line.ts`/Line#count.
+      rules.ts            Module                28  typescript:`@shop/core`:src/cart/`rules.ts`/
+        Rule              Type(Interface)        4  typescript:`@shop/core`:src/cart/`rules.ts`/Rule#
+          name            Field                  1  typescript:`@shop/core`:src/cart/`rules.ts`/Rule#name.
+          apply           Callable(Method)       1  typescript:`@shop/core`:src/cart/`rules.ts`/Rule#apply().
+        Discount          Type(Class)            7  typescript:`@shop/core`:src/cart/`rules.ts`/Discount#
+          name            Field                  1  typescript:`@shop/core`:src/cart/`rules.ts`/Discount#name.
+          apply           Callable(Method)       3  typescript:`@shop/core`:src/cart/`rules.ts`/Discount#apply().
+        Coupon            Type(Class)            5  typescript:`@shop/core`:src/cart/`rules.ts`/Coupon#
+          apply           Callable(Method)       3  typescript:`@shop/core`:src/cart/`rules.ts`/Coupon#apply().
+        gift              Value                  1  typescript:`@shop/core`:src/cart/`rules.ts`/gift=
+          apply           Callable(Function)     1  typescript:`@shop/core`:src/cart/`rules.ts`/gift=apply().
+        rules             Value                  1  typescript:`@shop/core`:src/cart/`rules.ts`/rules=
+        total             Callable(Function)     3  typescript:`@shop/core`:src/cart/`rules.ts`/total().
     index.ts              Module                 2  typescript:`@shop/core`:src/`index.ts`/
     price.ts              Module                12  typescript:`@shop/core`:src/`price.ts`/
       Price               Type(Alias)            1  typescript:`@shop/core`:src/`price.ts`/Price#

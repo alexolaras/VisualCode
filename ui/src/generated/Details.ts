@@ -10,4 +10,16 @@ export type Details = { name: string, kind: string, lines: number,
 /**
  * The blocks around it, outermost first, this time with its group.
  */
-around: Array<Around>, usedBy: Listing<Related>, uses: Listing<Related>, };
+around: Array<Around>, usedBy: Listing<Related>, 
+/**
+ * Blocks that implement, extend or override it.
+ */
+behind: Listing<Related>, 
+/**
+ * What to call that list, such as `Implemented by`.
+ */
+behindTitle: string, 
+/**
+ * Blocks that use what it implements or overrides, and may end up in it that way.
+ */
+through: Listing<Related>, uses: Listing<Related>, };

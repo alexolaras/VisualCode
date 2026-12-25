@@ -12,6 +12,8 @@ pub enum RefKind {
     TypeUse,
     Implements,
     Extends,
+    /// A member takes the place of one in a type that its own type is made from.
+    Override,
     /// Its value is used. For a function, that means it is passed on without being called.
     Read,
     Write,

@@ -70,7 +70,9 @@ impl Project {
         let (file, source) = self.files.get_key_value(file).unwrap();
         let answers = self.ask(file).await;
         let mut wires = Vec::new();
-        for (site, answer) in source.facts.sites.iter().zip(&answers) {
+        let mentions =
+            source.facts.sites.iter().zip(&answers).filter(|(site, _)| site.is_mention());
+        for (site, answer) in mentions {
             let line = source.lines.utf8(site.span.start).line + 1;
             let follow = |target| match target {
                 // The alias is in this file, so its answer is at hand.

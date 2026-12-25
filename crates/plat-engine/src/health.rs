@@ -20,7 +20,8 @@ pub struct Health {
 
 impl Health {
     pub fn check(folder: &Folder, links: &Links) -> Health {
-        let references = folder.sources.values().map(|source| source.facts.sites.len()).sum();
+        let sites = folder.sources.values().flat_map(|source| &source.facts.sites);
+        let references = sites.filter(|site| site.is_mention()).count();
         let (resolved, failed) = links.counts();
         let mut health = Health { references, resolved, failed, warnings: vec![] };
         for (lang, error, has_earlier) in links.failures() {

@@ -56,7 +56,8 @@ We compared these names with the index of another TypeScript compiler, and found
   writes had any.
 - A block without users can still be in use. Calls through an interface lead to the interface, and not to what
   implements it. Of 7,318 methods in Jellyfin, 3,305 have no users. Those we looked at were mostly implementations,
-  tests, and constructors and endpoints that a framework calls.
+  tests, and constructors and endpoints that a framework calls. [0016](0016-what-implements-what.md) deals with the
+  first kind.
 - Wires cross more often: 10,055 times in excalidraw instead of 5,800, and 14,408 times in Jellyfin instead of 3,889.
   Drawing them stays as fast as before.
 - If an object can have one of several types, the server may choose another one of them than other tools do. That is so

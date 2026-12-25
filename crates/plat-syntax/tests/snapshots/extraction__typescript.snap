@@ -55,8 +55,14 @@ references
   7:40   Extends      Base                 in LoaderOptions#
   7:46   TypeUse      ns                   in LoaderOptions#
   7:49   Extends      Other                in LoaderOptions#
+  8:3    Override     root                 in LoaderOptions#root.
+  9:3    Override     "quoted-name"        in LoaderOptions#quoted-name.
+  10:3   Override     onLoad               in LoaderOptions#onLoad().
+  11:12  Override     nested               in LoaderOptions#nested.
   14:44  TypeUse      T                    in Result#
   14:70  TypeUse      Error                in Result#
+  15:16  Override     kind                 in Shape#kind.
+  15:32  Override     size                 in Shape#size.
   34:3   Call         local                in overload().
   37:40  TypeUse      Shape                in Loader#
   37:55  Extends      EventEmitter         in Loader#
@@ -64,9 +70,12 @@ references
   37:91  TypeUse      ns                   in Loader#
   37:94  Implements   Closer               in Loader#
   37:101 TypeUse      T                    in Loader#
+  38:10  Override     #count               in Loader#`#count`.
+  39:11  Override     cache                in Loader#cache.
   39:18  TypeUse      Map                  in Loader#cache.
   39:30  TypeUse      T                    in Loader#cache.
   39:39  Instantiate  Map                  in Loader#cache.
+  40:3   Override     handler              in Loader#handler().
   40:21  TypeUse      Event                in Loader#handler().
   40:36  Call         emit                 in Loader#handler().
   40:47  Read         type                 in Loader#handler().
@@ -80,19 +89,25 @@ references
   45:12  Write        #count               in Loader#constructor().
   48:4   Decorate     memoize              in Loader#load().
   49:4   Decorate     log                  in Loader#load().
+  50:9   Override     load                 in Loader#load().
   50:29  TypeUse      Promise              in Loader#load().
   50:37  TypeUse      T                    in Loader#load().
   51:25  Call         read                 in Loader#load().
   52:12  Call         parse                in Loader#load().
   52:18  TypeUse      T                    in Loader#load().
+  55:12  Override     size                 in Loader#size().
+  56:7   Override     [Symbol.toStringTag] in Loader#`[Symbol.toStringTag]`().
   56:8   Read         Symbol               in Loader#`[Symbol.toStringTag]`().
   56:15  Read         toStringTag          in Loader#`[Symbol.toStringTag]`().
+  59:3   Override     #secret              in Loader#`#secret`().
   62:39  TypeUse      LoaderOptions        in createLoader().
   62:61  Instantiate  Concrete             in createLoader().
   63:27  Call         register             in actionSave=
   64:3   Write        name                 in actionSave=
+  65:3   Override     perform              in actionSave=perform().
   66:21  Write        nested               in actionSave=perform().
   67:18  Call         nested               in actionSave=perform().
+  69:3   Override     keyTest              in actionSave=keyTest().
   70:18  Read         key                  in actionSave=keyTest().
   73:9   Read         a                    in (file)
   73:12  Read         b                    in (file)

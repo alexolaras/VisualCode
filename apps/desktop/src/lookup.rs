@@ -61,6 +61,12 @@ pub(crate) struct Details {
     /// The blocks around it, outermost first, this time with its group.
     around: Vec<Around>,
     used_by: Listing<Related>,
+    /// Blocks that implement, extend or override it.
+    behind: Listing<Related>,
+    /// What to call that list, such as `Implemented by`.
+    behind_title: &'static str,
+    /// Blocks that use what it implements or overrides, and may end up in it that way.
+    through: Listing<Related>,
     uses: Listing<Related>,
 }
 
@@ -106,6 +112,9 @@ pub(crate) fn look_at(id: u32, current: State<'_, Current>) -> Result<Option<Det
         lines: node.lines,
         around,
         used_by: list(&relations.used_by),
+        behind: list(&relations.behind),
+        behind_title: behind_title(&relations.behind),
+        through: list(&relations.through),
         uses: list(&relations.uses),
     }))
 }
@@ -144,6 +153,17 @@ impl Related {
     }
 }
 
+fn behind_title(relations: &[Relation]) -> &'static str {
+    let has = |kind| relations.iter().any(|relation| relation.kinds.contains_key(&kind));
+    if has(RefKind::Implements) {
+        "Implemented by"
+    } else if has(RefKind::Extends) {
+        "Extended by"
+    } else {
+        "Overridden by"
+    }
+}
+
 /// Says what some references do. It has to fit both ends of them.
 fn how(kind: RefKind, count: u32) -> String {
     let noun = match kind {
@@ -155,10 +175,11 @@ fn how(kind: RefKind, count: u32) -> String {
         RefKind::Write => "write",
         RefKind::Macro => "macro call",
         RefKind::Decorate => "decorator",
-        RefKind::Instantiate | RefKind::Implements | RefKind::Extends => {
+        RefKind::Instantiate | RefKind::Implements | RefKind::Extends | RefKind::Override => {
             let keyword = match kind {
                 RefKind::Instantiate => "new",
                 RefKind::Implements => "implements",
+                RefKind::Override => "overrides",
                 _ => "extends",
             };
             return if count == 1 { keyword.into() } else { format!("{count} × {keyword}") };

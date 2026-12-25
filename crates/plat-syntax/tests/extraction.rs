@@ -138,8 +138,8 @@ fn broken_vue_files_end_somewhere() {
     assert!(!extract(Grammar::Vue, odd).has_errors);
 }
 
-/// Marked with `*` is what refers to something that may be on the map. All other names in
-/// expressions are local.
+/// Marked with `*` is what refers to something that may be on the map, or implements it. All other
+/// names in expressions are local.
 #[test]
 fn local_names_are_no_references() {
     let cases = [
@@ -159,7 +159,7 @@ fn local_names_are_no_references() {
         "function f(a) { a.*b.*c(); a[*b]; a.*b = 1; a++; delete a.*b; }",
         // A function has a block, also if it is inside another one.
         "function f(run) { { function run() {} *run; } run; }",
-        "function f(run) { { const all = { run() {} }; run; } }",
+        "function f(run) { { const all = { *run() {} }; run; } }",
         "function f() { const run = () => {}; run(); *start(run); }",
         // To export something is not to use it.
         "const size = 1; export { size }; export default size;",

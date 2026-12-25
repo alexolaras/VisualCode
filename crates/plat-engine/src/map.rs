@@ -693,7 +693,7 @@ mod tests {
             let ends: Vec<&str> = relation.ends.iter().map(|&end| name(end)).collect();
             format!("{} x{}: {}", name(relation.other), relation.count(), ends.join(" "))
         };
-        let Relations { used_by, uses } = map.relations(id);
+        let Relations { used_by, uses, .. } = map.relations(id);
         [used_by, uses].map(|relations| relations.iter().map(line).collect())
     }
 
@@ -724,8 +724,9 @@ mod tests {
         let [users, used] = relations("total");
         assert_eq!(users, ["main x1: total"]);
         assert_eq!(used, ["price x2: total", "check x1: total"]);
-        // An interface says little without the types behind it.
-        assert_eq!(relations("Priced")[0], ["Cart x1: Priced", "sum x2: Priced"]);
+        // The types behind an interface are not its users.
+        assert_eq!(relations("Priced")[0], ["sum x2: Priced"]);
+        assert_eq!(map.relations(block(&map, "Priced")).behind[0].other, block(&map, "Cart"));
         // What is inside a container counts as a part of it, and stays out of the lists.
         let [users, used] = relations("Cart");
         assert_eq!(users, ["main x2: Cart total", "main.ts x1: Cart"]);
@@ -777,6 +778,94 @@ mod tests {
         assert_eq!(users("current"), ["end {Read: 1}"]);
     }
 
+    #[test]
+    fn implementations_know_who_may_end_up_in_them() {
+        let stores = "
+            namespace Stores {
+                interface IStore { void Load(); int Size { get; } }
+                class Base { virtual void Stop() {} void Start() {} }
+                class Disk : Base, IStore { void Load() {} int Size => 1; override void Stop() {} }
+                class Fast : Disk { override void Stop(Base next) { next.Stop(); } }
+                class Mock : IStore { void Load() {} int Size => 2; }
+            }
+            namespace Front {
+                class Shop {
+                    void Open(IStore store) { store.Load(); store.Load(); return store.Size; }
+                    void Close(Base all) { all.Stop(); all.Start(); }
+                }
+            }";
+        let files = [("Shop.csproj", "<Project />"), ("Shop.cs", stores)];
+        let project = Project::new("implementations", &[LangId::CSharp], &files);
+        let map = project.search(&project.open());
+        let member = |around, name| {
+            let around = block(&map, around);
+            let mut inside = map.graph.children(around).iter().copied();
+            inside.find(|&id| map.graph.node(id).name == name).unwrap()
+        };
+        let list = |relations: &[Relation]| {
+            let name = |id: &NodeId| map.graph.node(*id).name.to_string();
+            let line = |it: &Relation| {
+                let ends: Vec<String> = it.ends.iter().map(name).collect();
+                format!("{} {:?}: {}", name(&it.other), it.kinds, ends.join(" "))
+            };
+            relations.iter().map(line).collect::<Vec<_>>()
+        };
+
+        let load = map.relations(member("Disk", "Load"));
+        assert_eq!(load.used_by, []);
+        assert_eq!(list(&load.through), ["Open {Call: 2}: Load"]);
+        assert_eq!(list(&load.uses), ["Load {Implements: 1}: Load"]);
+        // What stands in for something that stands in for something.
+        let stop = map.relations(member("Fast", "Stop"));
+        assert_eq!(list(&stop.through), ["Close {Call: 1}: Stop"]);
+        // That it calls the first of them is another matter. It only overrides the second.
+        let uses = ["Stop {Override: 1}: Stop", "Base {TypeUse: 1}: Stop", "Stop {Call: 1}: Stop"];
+        assert_eq!(list(&stop.uses), uses);
+        // Nobody starts a `Disk` but the `Base` in it, and that has a block of its own.
+        let disk = map.relations(block(&map, "Disk"));
+        let through =
+            ["Open {Call: 2, Read: 1}: Load Size", "Stop {Call: 1}: Stop", "Close {Call: 1}: Stop"];
+        assert_eq!(list(&disk.through), through);
+        // With the base types in it as well, everyone is an ordinary user.
+        let all = map.relations(block(&map, "Stores"));
+        assert_eq!((all.used_by.len(), all.through.len()), (2, 0));
+        // For the interface itself, these are just users.
+        let store = map.relations(block(&map, "IStore"));
+        assert_eq!(store.through, []);
+        let users = ["Open {Call: 2, TypeUse: 1, Read: 1}: Load IStore Size"];
+        assert_eq!(list(&store.used_by), users);
+        let names = store.behind.iter().map(|it| map.graph.node(it.other).name.as_str());
+        let names: Vec<&str> = names.collect();
+        assert_eq!(names, ["Disk", "Mock"], "and not each of their members again");
+        let uses = disk.uses.iter().map(|it| map.graph.node(it.other).name.as_str());
+        assert_eq!(uses.collect::<Vec<_>>(), ["Base", "IStore"]);
+        assert_eq!(project.open().relations(member("Disk", "Load")), load, "it is saved as well");
+
+        // The name of a member is not something that has to lead somewhere.
+        project.write("Shop.cs", "class Order { void Add() {} int Total; }");
+        let map = project.search(&project.open());
+        assert_eq!((map.health().references, map.health().resolved), (0, 0));
+    }
+
+    #[test]
+    fn functions_in_objects_can_implement_something() {
+        let files = [
+            SHOP[0],
+            ("types.ts", "export interface Action { name: string; run(): void }"),
+            ("save.ts", "export const save = { name: 'save', run() { function run() {} } };"),
+            ("main.ts", "function all(actions) { actions.map((action) => action.run()); }"),
+            // This is another implementation, and has nothing to do with the first one.
+            ("undo.ts", "const step = 1;\nfunction undo() { return { run: step }; }"),
+        ];
+        let project = Project::new("objects", TS, &files);
+        let map = project.search(&project.open());
+        let save = related(&map, block(&map, "save"));
+        assert_eq!(save[1], ["run x1: run", "name x1: save"]);
+        let through = map.relations(block(&map, "save")).through;
+        assert_eq!(through.len(), 1);
+        assert_eq!(map.graph.node(through[0].other).name, "all");
+    }
+
     /// Its syntax does not tell these apart.
     #[test]
     fn csharp_references_are_named_after_what_they_lead_to() {
@@ -794,11 +883,11 @@ mod tests {
         let project = Project::new("labels", &[LangId::CSharp], &files);
         let map = project.search(&project.open());
         let kinds = |name| {
-            let relations = map.relations(block(&map, name)).used_by;
+            let Relations { used_by, behind, .. } = map.relations(block(&map, name));
             let kinds = |relation: &Relation| {
                 format!("{} {:?}", map.graph.node(relation.other).name, relation.kinds)
             };
-            relations.iter().map(kinds).collect::<Vec<_>>()
+            behind.iter().chain(&used_by).map(kinds).collect::<Vec<_>>()
         };
         assert_eq!(kinds("Priced"), ["Order {Implements: 1}", "Taxed {Extends: 1}"]);
         assert_eq!(kinds("IBase"), ["Order {Extends: 1}"]);

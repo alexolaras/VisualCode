@@ -336,18 +336,28 @@ impl Client {
         }
     }
 
-    /// Looks up every position of a batch. The answers are in the same order.
+    /// Looks up what is at every position of a batch. The answers are in the same order.
     ///
     /// Waits until the server is ready. Fails as a whole if the file is not,
     /// or no longer, at the version the batch was made from.
     pub async fn definitions(&self, batch: &Batch) -> Result<Vec<Answer>, Stale> {
+        self.look_up("textDocument/definition", batch).await
+    }
+
+    /// The same for what implements or overrides the member at each position. That can include the
+    /// member itself.
+    pub async fn implementations(&self, batch: &Batch) -> Result<Vec<Answer>, Stale> {
+        self.look_up("textDocument/implementation", batch).await
+    }
+
+    async fn look_up(&self, method: &'static str, batch: &Batch) -> Result<Vec<Answer>, Stale> {
         let uri = self.shared.workspace.uri(&batch.file);
         loop {
             if let Err(failure) = self.ready().await {
                 return Ok(vec![Answer::Failed(failure); batch.positions.len()]);
             }
             let loads = self.shared.status.borrow().loads;
-            let lookups = batch.positions.iter().map(|&at| self.definition(batch, &uri, at));
+            let lookups = batch.positions.iter().map(|&at| self.locate(method, batch, &uri, at));
             let answers = try_join_all(lookups).await?;
             // While a server loads the workspace again, it denies what it knew a
             // moment ago. Those answers are worthless, so ask again afterwards.
@@ -358,7 +368,13 @@ impl Client {
         }
     }
 
-    async fn definition(&self, batch: &Batch, uri: &str, at: LineCol) -> Result<Answer, Stale> {
+    async fn locate(
+        &self,
+        method: &'static str,
+        batch: &Batch,
+        uri: &str,
+        at: LineCol,
+    ) -> Result<Answer, Stale> {
         let Shared { limits, window, documents, .. } = &*self.shared;
         let mut delay = limits.first_delay;
         for attempt in 1.. {
@@ -373,7 +389,7 @@ impl Client {
                 }
                 let params =
                     DefinitionParams { text_document: TextDocument { uri }, position: at.into() };
-                self.request("textDocument/definition", params).await
+                self.request(method, params).await
             };
             let failure = match outcome.and_then(|reply| read(&reply)) {
                 Ok(definitions) => return Ok(self.answer(definitions)),

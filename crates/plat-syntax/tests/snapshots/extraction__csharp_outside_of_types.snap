@@ -21,9 +21,12 @@ references
   6:7    Read         builder              in Program#
   6:15   Call         Build                in Program#
   6:23   Call         RunAsync             in Program#
+  8:13   Override     Configure            in Program#Configure().
   8:23   TypeUse      WebApplicationBuilder in Program#Configure().
   10:5   Read         builder              in Program#Configure().
   10:13  Read         Services             in Program#Configure().
   10:22  Call         AddShop              in Program#Configure().
   10:34  Instantiate  ShopOptions          in Program#Configure().
   10:48  Write        Name                 in Program#Configure().
+  15:18  Override     OnStarted            in Program#OnStarted().
+  20:20  Override     Name                 in ShopOptions#Name.

@@ -20,3 +20,4 @@ To change one, add a new page that replaces it. Do not rewrite the old one.
 | [0013](0013-what-is-saved-about-a-folder.md) | What is saved about a folder, and when it is used again |
 | [0014](0014-groups-for-containers-with-many-blocks.md) | Groups for containers with many blocks |
 | [0015](0015-what-counts-as-a-reference.md) | What counts as a reference |
+| [0016](0016-what-implements-what.md) | What implements what |

@@ -45,8 +45,10 @@ For a package, a folder or a class, the lists have everything that leads in or o
 about. That is how to see which calls a wire on the map stands for.
 
 The lists contain calls, imports, types, reads and writes. A function that is passed on without being called, as in
-`onClick={save}`, counts as read. A call through an interface leads to the interface, so what implements it can look
-unused. [Decision 15](docs/decisions/0015-what-counts-as-a-reference.md) has the details.
+`onClick={save}`, counts as read. A call through an interface leads to the interface. The classes behind it have a list of
+their own, "May be used by", with everyone who may end up there. Decisions
+[15](docs/decisions/0015-what-counts-as-a-reference.md) and [16](docs/decisions/0016-what-implements-what.md) have the
+details.
 
 ## Languages
 

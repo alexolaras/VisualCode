@@ -16,6 +16,7 @@ declarations
    27-48  Callable(Function)   template().
 
 references
+  2:24   Override     id                   in Row#id.
   3:18   Write        inheritAttrs         in (file)
   7:10   Import       computed             in (file)
   7:20   Import       ref                  in (file)

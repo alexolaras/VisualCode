@@ -17,6 +17,8 @@ references
   1:17   Import       useState             in (file)
   2:10   Import       Button               in (file)
   3:13   Import       Icons                in (file)
+  5:16   Override     title                in Props#title.
+  5:31   Override     onClose              in Props#onClose.
   7:26   Read         title                in Dialog().
   7:33   Read         onClose              in Dialog().
   7:44   TypeUse      Props                in Dialog().

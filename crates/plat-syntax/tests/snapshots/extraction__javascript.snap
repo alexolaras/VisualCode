@@ -19,9 +19,13 @@ references
   1:10   Import       base                 in (file)
   6:28   Read         base                 in Store#
   6:33   Extends      Emitter              in Store#
+  7:3    Override     items                in Store#items.
+  8:3    Override     add                  in Store#add().
   8:24   Read         items                in Store#add().
   8:30   Call         push                 in Store#add().
+  9:10   Override     create               in Store#create().
   10:16  Instantiate  Store                in Store#create().
+  12:4   Override     entries              in Store#entries().
   13:17  Read         items                in Store#entries().
   17:21  Extends      Store                in Child#
   19:1   Read         module               in (file)

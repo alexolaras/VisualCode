@@ -12,6 +12,7 @@ use plat_model::{LangId, LineCol, NodeKind, RefKind};
 use plat_syntax::{Site, SourceFile};
 
 use crate::Folder;
+use crate::heritage::{Heritage, type_around};
 
 /// Files to look up at the same time. The client limits the requests they add up to.
 const FILES_AT_ONCE: usize = 32;
@@ -29,7 +30,8 @@ pub struct LanguageServer {
 #[derive(Default)]
 pub struct Answers {
     /// In the order of the sites in the facts of each file. `None` for names that nothing in the
-    /// folder has. Those lead outside for certain, so nobody was asked.
+    /// folder has. Those lead outside for certain, so nobody was asked. Also for members that
+    /// implement or override nothing.
     by_file: BTreeMap<RelPath, Vec<Option<Answer>>>,
     /// What servers say is wrong, such as a dependency they cannot find.
     pub problems: Vec<(LangId, Vec<String>)>,
@@ -66,14 +68,18 @@ pub async fn resolve(
 ) -> Answers {
     let asked =
         |source: &&SourceFile| servers.iter().any(|server| server.lang == source.grammar.lang());
-    let of = folder.sources.values().filter(asked).map(|source| source.facts.sites.len()).sum();
+    let sites = folder.sources.values().filter(asked).map(|source| source.facts.sites.len());
+    let bases: Vec<Bases> = servers.iter().map(|server| bases(folder, server.lang)).collect();
+    let of =
+        sites.sum::<usize>() + bases.iter().flatten().map(|(_, sites)| sites.len()).sum::<usize>();
     let done = AtomicUsize::new(0);
     let advance = |count| {
         let done = done.fetch_add(count, Ordering::Relaxed) + count;
         progress(Progress::Resolved { done, of });
     };
+    let searches = servers.iter().zip(bases);
     let searches: Vec<_> =
-        servers.iter().map(|server| ask(folder, server, &progress, &advance)).collect();
+        searches.map(|(server, bases)| ask(folder, server, bases, &progress, &advance)).collect();
 
     let mut answers = Answers::default();
     for (server, result) in servers.iter().zip(join_all(searches).await) {
@@ -90,10 +96,34 @@ pub async fn resolve(
 
 type OfOne = (BTreeMap<RelPath, Vec<Option<Answer>>>, Vec<String>);
 
+/// Members of types that may be implemented or overridden, by the position of their site in the
+/// facts of each file.
+type Bases<'a> = Vec<(&'a RelPath, Vec<usize>)>;
+
+fn bases(folder: &Folder, lang: LangId) -> Bases<'_> {
+    let sources = || folder.sources.iter().filter(|(_, source)| source.grammar.lang() == lang);
+    let overridable = Heritage::new(sources().map(|(_, source)| source)).overridable();
+    let in_file = |(file, source): (_, &SourceFile)| {
+        let decls = &source.facts.decls;
+        let is_asked = |site: &Site| {
+            let member = site.owner.filter(|_| site.kind == RefKind::Override);
+            let member = member.map(|member| &decls[member as usize]);
+            let around = member.and_then(|member| type_around(&source.facts, member));
+            around.zip(member).is_some_and(|(around, member)| {
+                overridable.contains(&(around.name.as_str(), member.name.as_str()))
+            })
+        };
+        let sites = source.facts.sites.iter().enumerate().filter(|(_, site)| is_asked(site));
+        (file, sites.map(|(index, _)| index).collect())
+    };
+    sources().map(in_file).filter(|(_, sites): &(_, Vec<usize>)| !sites.is_empty()).collect()
+}
+
 /// Asks one server about all files in its language.
 async fn ask(
     folder: &Folder,
     server: &LanguageServer,
+    bases: Bases<'_>,
     progress: &(impl Fn(Progress) + Sync),
     advance: &(impl Fn(usize) + Sync),
 ) -> Result<OfOne, ResolveError> {
@@ -127,10 +157,16 @@ async fn ask(
 
     let names = names(sources.values().copied());
     let question = |(file, source): (&RelPath, &SourceFile)| {
-        let position = |site: &Site| {
-            may_lead_inside(*lang, site.kind, site.span.of(&source.text), &names)
-                .then(|| source.lines.utf16(&source.text, site.span.start))
+        let is_asked = |site: &Site| match (site.kind, site.owner) {
+            // The server knows what type the object has to be. For the members of a type, it only
+            // knows the other direction, see below.
+            (RefKind::Override, Some(member)) => {
+                type_around(&source.facts, &source.facts.decls[member as usize]).is_none()
+            }
+            (kind, _) => may_lead_inside(*lang, kind, site.span.of(&source.text), &names),
         };
+        let position =
+            |site: &Site| is_asked(site).then(|| source.lines.utf16(&source.text, site.span.start));
         let asked: Vec<Option<LineCol>> = source.facts.sites.iter().map(position).collect();
         let positions = asked.iter().flatten().copied().collect();
         (Batch { file: file.clone(), content: source.content, positions }, asked)
@@ -139,7 +175,7 @@ async fn ask(
     let mut answers = stream::iter(questions)
         .map(async |(batch, asked)| (client.definitions(&batch).await, batch.file, asked))
         .buffer_unordered(FILES_AT_ONCE);
-    let mut by_file = BTreeMap::new();
+    let mut by_file: BTreeMap<RelPath, Vec<Option<Answer>>> = BTreeMap::new();
     while let Some((answers, file, asked)) = answers.next().await {
         let mut answers = answers.expect("nobody changes a file while this runs").into_iter();
         advance(asked.len());
@@ -147,9 +183,78 @@ async fn ask(
             .insert(file, asked.iter().map(|asked| asked.and_then(|_| answers.next())).collect());
     }
     drop(answers);
+
+    let question = |(file, sites): (&RelPath, Vec<usize>)| {
+        let source = &folder.sources[file];
+        let start = |&site: &usize| source.facts.sites[site].span.start;
+        let positions = sites.iter().map(|site| source.lines.utf16(&source.text, start(site)));
+        (
+            Batch { file: file.clone(), content: source.content, positions: positions.collect() },
+            sites,
+        )
+    };
+    let questions: Vec<_> = bases.into_iter().map(question).collect();
+    let mut answers = stream::iter(questions)
+        .map(async |(batch, sites)| (client.implementations(&batch).await, batch, sites))
+        .buffer_unordered(FILES_AT_ONCE);
+    while let Some((answers, batch, sites)) = answers.next().await {
+        let answers = answers.expect("nobody changes a file while this runs");
+        advance(sites.len());
+        for ((answer, site), at) in answers.into_iter().zip(sites).zip(batch.positions) {
+            lead_back(&mut by_file, &folder.sources, (&batch.file, site), at, answer);
+        }
+    }
+    drop(answers);
     let problems = client.status().borrow().problems.clone();
     server.stop().await;
     Ok((by_file, problems))
+}
+
+/// Turns the answer around. A server tells what implements a member, given by its file and the
+/// position of its site there. We want to know for each of those what it implements.
+fn lead_back(
+    by_file: &mut BTreeMap<RelPath, Vec<Option<Answer>>>,
+    sources: &HashMap<RelPath, SourceFile>,
+    base: (&RelPath, usize),
+    at: LineCol,
+    answer: Answer,
+) {
+    let mut answer_for = |(file, site): (&RelPath, usize), given: Answer| {
+        // There are none for files that belong to another server.
+        let Some(answers) = by_file.get_mut(file) else { return };
+        match (&mut answers[site], given) {
+            (Some(Answer::Found(known)), Answer::Found(more)) => known.extend(more),
+            (Some(Answer::Found(_)), _) => {}
+            (answer, given) => *answer = Some(given),
+        }
+    };
+    match answer {
+        Answer::Found(members) => {
+            let place = Place::Inside(base.0.clone());
+            let there = Answer::Found(vec![Location { place, start: at, end: at }]);
+            let members = members.iter().filter_map(|member| override_at(member, sources));
+            // The server can count the member itself among them.
+            for member in members.filter(|&member| member != base) {
+                answer_for(member, there.clone());
+            }
+        }
+        Answer::NotFound => {}
+        failed @ Answer::Failed(_) => answer_for(base, failed),
+    }
+}
+
+/// The member whose name is at a location, by its file and the position of its site there.
+fn override_at<'a>(
+    location: &Location,
+    sources: &'a HashMap<RelPath, SourceFile>,
+) -> Option<(&'a RelPath, usize)> {
+    let Place::Inside(file) = &location.place else { return None };
+    let (file, SourceFile { facts, lines, text, .. }) = sources.get_key_value(file)?;
+    let start = lines.offset_of_utf16(text, location.start);
+    let first = facts.sites.partition_point(|site| site.span.start < start);
+    let here = facts.sites[first..].iter().take_while(|site| site.span.start == start);
+    let here = here.enumerate().find(|(_, site)| site.kind == RefKind::Override);
+    here.map(|(index, _)| (file, first + index))
 }
 
 /// Whether a reference should make no wire, because it leads to something without a block of its own:
@@ -169,6 +274,9 @@ fn is_inner(
     let start = to.lines.offset_of_utf16(&to.text, location.start);
     let decl = to.facts.enclosing(start);
     let is_name = |decl: u32| to.facts.decls[decl as usize].name_span.start == start;
+    if site.kind == RefKind::Override {
+        return !decl.is_some_and(is_name);
+    }
     // For `run = () => {}`, TypeScript leads to the function on the right. That is a declaration too.
     let has_same_name = to.text[start as usize..].starts_with(site.span.of(&from.text));
     if decl.is_some_and(is_name) || !has_same_name {
@@ -192,39 +300,68 @@ fn names<'a>(sources: impl Iterator<Item = &'a SourceFile>) -> HashSet<&'a str> 
 
 impl Answers {
     /// What a server would say about some languages if names were all that counts: each one leads to
-    /// everything that is called like that. If nothing is, it leads to where an object gets it.
+    /// everything that is called like that, except to members that implement or override another
+    /// one. If nothing is, it leads to where an object gets it.
     #[cfg(test)]
     pub(crate) fn by_name(folder: &Folder, langs: &[LangId]) -> Answers {
+        use plat_model::Span;
+        use plat_syntax::Decl;
+
+        use crate::heritage::is_abstract;
+
         let sources = || {
             let sources = folder.sources.iter();
             sources.filter(|(_, source)| langs.contains(&source.grammar.lang()))
         };
-        let mut places: BTreeMap<&str, Vec<Location>> = BTreeMap::new();
+        let place = |file: &RelPath, source: &SourceFile, span: Span| {
+            let [start, end] =
+                [span.start, span.end].map(|at| source.lines.utf16(&source.text, at));
+            Location { place: Place::Inside(file.clone()), start, end }
+        };
+        // With the type around it.
+        let mut places: BTreeMap<&str, Vec<(Option<&Decl>, Location)>> = BTreeMap::new();
         for (file, source) in sources() {
             for decl in &source.facts.decls {
-                let at = |offset| source.lines.utf16(&source.text, offset);
-                places.entry(&decl.name).or_default().push(Location {
-                    place: Place::Inside(file.clone()),
-                    start: at(decl.name_span.start),
-                    end: at(decl.name_span.end),
-                });
+                let around = type_around(&source.facts, decl);
+                let place = place(file, source, decl.name_span);
+                places.entry(&decl.name).or_default().push((around, place));
             }
         }
         for (file, source) in sources() {
             for site in source.facts.sites.iter().filter(|site| site.kind == RefKind::Write) {
-                let at = |offset| source.lines.utf16(&source.text, offset);
-                places.entry(site.span.of(&source.text)).or_insert_with(|| {
-                    let place = Place::Inside(file.clone());
-                    vec![Location { place, start: at(site.span.start), end: at(site.span.end) }]
-                });
+                let places = places.entry(site.span.of(&source.text));
+                places.or_insert_with(|| vec![(None, place(file, source, site.span))]);
             }
         }
-        let answers = sources().map(|(file, source)| {
-            let answer = |site: &Site| match places.get(site.span.of(&source.text)) {
-                Some(places) => Some(Answer::Found(places.clone())),
-                None => Some(Answer::NotFound),
+        let heritage = Heritage::new(sources().map(|(_, source)| source));
+        let answers = sources().map(|(file, SourceFile { facts, text, .. })| {
+            let answer = |site: &Site| {
+                let owner = site.owner.map(|owner| &facts.decls[owner as usize]);
+                let around = owner.and_then(|owner| type_around(facts, owner));
+                let bases = around.map(|around| heritage.bases(&around.name));
+                let places = places.get(site.span.of(text)).into_iter().flatten();
+                let is_one_of = |bases: &HashSet<&str>| {
+                    let mut types = places.clone().filter_map(|(around, _)| *around);
+                    types.any(|around| bases.contains(around.name.as_str()))
+                };
+                let is_meant = |around: Option<&Decl>| match (&bases, around) {
+                    _ if site.kind != RefKind::Override => {
+                        !around.is_some_and(|it| is_one_of(&heritage.bases(&it.name)))
+                    }
+                    (Some(bases), Some(around)) => bases.contains(around.name.as_str()),
+                    // An object can be of any type that has no code of its own.
+                    (None, Some(around)) => is_abstract(around),
+                    (_, None) => false,
+                };
+                let places = places.clone().filter(|(around, _)| is_meant(*around));
+                let places: Vec<Location> = places.map(|(_, place)| place.clone()).collect();
+                match site.kind {
+                    _ if !places.is_empty() => Some(Answer::Found(places)),
+                    RefKind::Override => None,
+                    _ => Some(Answer::NotFound),
+                }
             };
-            (file.clone(), source.facts.sites.iter().map(answer).collect())
+            (file.clone(), facts.sites.iter().map(answer).collect())
         });
         Answers {
             by_file: answers.collect(),
@@ -381,6 +518,62 @@ mod tests {
         code.answer(("name.ts", "import |clsx"), ("name.ts", "import |clsx"));
         assert_eq!(code.wired(("name.ts", "|clsx(")), [""; 0]);
         assert_eq!(code.wired(("name.ts", "import |clsx")), [""; 0]);
+    }
+
+    #[test]
+    fn answers_about_a_base_are_answers_about_its_members() {
+        let mut code = Code::new(&[
+            ("store.ts", "export interface Store { load(): void; size: number }"),
+            (
+                "disk.ts",
+                "class Disk implements Store { load() {} size = 1; }\nconst all = { load };",
+            ),
+            ("deep.ts", "class Deep extends Disk { load() {} }"),
+            ("Page.cs", "class Page { void load() {} }"),
+        ]);
+        // Another server was asked about that one.
+        code.answers.by_file.remove("Page.cs");
+        let mut say = |base: At, answer: Vec<At>| {
+            let location = |&(file, name): &At| {
+                let source = &code.sources[file];
+                let start = source.lines.utf16(&source.text, code.offset((file, name)));
+                Location { place: Place::Inside(RelPath::new(file)), start, end: start }
+            };
+            let at = location(&base).start;
+            let answer = match answer[..] {
+                [] => Answer::Failed(Failure::TimedOut),
+                _ => Answer::Found(answer.iter().map(location).collect()),
+            };
+            let base = (&RelPath::new(base.0), code.site(base));
+            lead_back(&mut code.answers.by_file, &code.sources, base, at, answer);
+        };
+        let (store, disk, deep) =
+            (("store.ts", "|load"), ("disk.ts", "{ |load"), ("deep.ts", "|load"));
+        // The last one only mentions something, and this is not what it mentions.
+        let shorthand = ("disk.ts", "all = { |load");
+        say(store, vec![store, disk, deep, shorthand, ("Page.cs", "|load")]);
+        say(disk, vec![disk, deep]);
+        say(deep, vec![]);
+        say(("disk.ts", "|size"), vec![]);
+        assert_eq!(code.wired(shorthand), [""; 0]);
+        assert_eq!(code.wired(store), [""; 0]);
+        assert_eq!(code.wired(disk), ["store.ts Store#load()."]);
+        assert_eq!(code.wired(deep), ["store.ts Store#load().", "disk.ts Disk#load()."]);
+        let failed = &code.answers.by_file["disk.ts"][code.site(("disk.ts", "|size"))];
+        assert_eq!(*failed, Some(Answer::Failed(Failure::TimedOut)));
+    }
+
+    #[test]
+    fn an_object_only_implements_what_has_a_block() {
+        let mut code = Code::new(&[
+            ("types.ts", "export interface Action { run(): void }"),
+            ("open.ts", "export function open(o: { run: () => void }) {}"),
+            ("main.ts", "const save = { run() {} };\nopen({ run: () => {} });"),
+        ]);
+        code.answer(("main.ts", "save = { |run"), ("types.ts", "|run"));
+        assert_eq!(code.wired(("main.ts", "save = { |run")), ["types.ts Action#run()."]);
+        code.answer(("main.ts", "open({ |run"), ("open.ts", "|run"));
+        assert_eq!(code.wired(("main.ts", "open({ |run")), [""; 0]);
     }
 
     #[test]

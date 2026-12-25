@@ -44,7 +44,13 @@ impl AnswerKey {
         let index = Index::parse_from_bytes(&bytes)?;
         let mut definitions: HashMap<String, Vec<(RelPath, Span)>> = HashMap::new();
         let mut references = Vec::new();
+        let mut bases: HashMap<String, Vec<String>> = HashMap::new();
         for document in index.documents {
+            for symbol in document.symbols {
+                let relations = symbol.relationships.into_iter();
+                let relations = relations.filter(|relation| relation.is_implementation);
+                bases.entry(symbol.symbol).or_default().extend(relations.map(|it| it.symbol));
+            }
             let file = RelPath::new(document.relative_path.replace('\\', "/"));
             let Some(source) = files.get(&file) else { continue };
             let in_bytes = document.position_encoding.enum_value()
@@ -73,6 +79,16 @@ impl AnswerKey {
         for (file, start, symbol) in references {
             if let Some(definitions) = definitions.get(&symbol) {
                 targets.entry(file).or_default().insert(start, definitions.clone());
+            }
+        }
+        // The name of a member leads to what it implements or overrides.
+        for (symbol, bases) in bases {
+            let bases = bases.iter().filter_map(|base| definitions.get(base)).flatten();
+            let bases: Vec<(RelPath, Span)> = bases.cloned().collect();
+            for (file, span) in definitions.get(&symbol).into_iter().flatten() {
+                if !bases.is_empty() {
+                    targets.entry(file.clone()).or_default().insert(span.start, bases.clone());
+                }
             }
         }
         Ok(AnswerKey { targets, has_locals: false })

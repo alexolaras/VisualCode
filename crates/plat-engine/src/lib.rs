@@ -18,6 +18,7 @@ mod folder;
 mod graph;
 mod groups;
 mod health;
+mod heritage;
 mod links;
 mod map;
 mod packages;

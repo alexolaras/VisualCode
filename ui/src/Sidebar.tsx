@@ -161,11 +161,35 @@ export function Sidebar({ selected, version, note, onGo, onProblem }: Props) {
           {!isUnknown && (
             <>
               <Relations title="Used by" className="in" arrow="→" of={details.usedBy} onGo={onGo} />
-              {details.usedBy.total === 0 && (
-                <p className="quiet">
-                  It can still be in use. Calls through an interface lead to the interface, and some names are
-                  only looked up while the program runs.
-                </p>
+              {details.through.total > 0 ? (
+                <>
+                  <Relations
+                    title="May be used by"
+                    className="in"
+                    arrow="→"
+                    of={details.through}
+                    onGo={onGo}
+                  />
+                  <p className="quiet">
+                    They use an interface or a base class, and this is one of the implementations behind it.
+                  </p>
+                </>
+              ) : (
+                details.usedBy.total === 0 && (
+                  <p className="quiet">
+                    It can still be in use. A framework may call it, and some names are only looked up while
+                    the program runs.
+                  </p>
+                )
+              )}
+              {details.behind.total > 0 && (
+                <Relations
+                  title={details.behindTitle}
+                  className="in"
+                  arrow="→"
+                  of={details.behind}
+                  onGo={onGo}
+                />
               )}
               <Relations title="Uses" className="out" arrow="←" of={details.uses} onGo={onGo} />
             </>

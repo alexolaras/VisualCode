@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
-use plat_model::{LangId, Node, NodeId, NodeKind, RefKind, TypeFlavor};
+use plat_model::{LangId, NodeId, NodeKind, RefKind, TypeFlavor};
 use plat_syntax::{Site, SourceFile};
 
 use crate::{Folder, Graph, Links};
@@ -41,13 +41,37 @@ pub fn references(folder: &Folder, graph: &Graph, links: &Links) -> Vec<Referenc
                 continue;
             }
             if let Some(from) = graph.block(file, site.owner).filter(|&from| from != to) {
-                let kind = kind(site, text, graph.node(from), graph.node(to));
+                let kind = kind(site, text, graph, from, to);
                 references.push(Reference { from, to, kind });
             }
         }
     }
+    // If `Deep.run` overrides `Disk.run`, and that implements `Store.run`, the first one does so too.
+    // Servers say all of it.
+    let above = overrides(graph, &references);
+    let leads = |from: &NodeId, to| above.get(from).is_some_and(|bases| bases.contains(&to));
+    references.retain(|reference| {
+        let Reference { from, to, .. } = *reference;
+        let between = above.get(&from).filter(|_| is_override(graph, reference));
+        !between.is_some_and(|between| between.iter().any(|base| leads(base, to)))
+    });
     references.sort_unstable();
     references
+}
+
+/// Whether a member stands in for another one here, and not a type for another type.
+pub(crate) fn is_override(graph: &Graph, reference: &Reference) -> bool {
+    matches!(reference.kind, RefKind::Override | RefKind::Implements)
+        && !matches!(graph.node(reference.from).kind, NodeKind::Type(_))
+}
+
+/// What each member implements or overrides.
+pub(crate) fn overrides(graph: &Graph, references: &[Reference]) -> BTreeMap<NodeId, Vec<NodeId>> {
+    let mut bases: BTreeMap<NodeId, Vec<NodeId>> = BTreeMap::new();
+    for reference in references.iter().filter(|reference| is_override(graph, reference)) {
+        bases.entry(reference.from).or_default().push(reference.to);
+    }
+    bases
 }
 
 /// Whether a block is another one, or somewhere inside it.
@@ -67,14 +91,19 @@ fn is_member(object: &Site, member: &Site, text: &str) -> bool {
 }
 
 /// What a reference does, now that its target is known. The syntax tree cannot always tell.
-fn kind(site: &Site, text: &str, from: &Node, to: &Node) -> RefKind {
+fn kind(site: &Site, text: &str, graph: &Graph, from: NodeId, to: NodeId) -> RefKind {
     const INTERFACE: NodeKind = NodeKind::Type(TypeFlavor::Interface);
+    const ALIAS: NodeKind = NodeKind::Type(TypeFlavor::Alias);
+    let around = graph.container(to).map(|around| graph.node(around).kind);
+    let (from, to) = (graph.node(from), graph.node(to));
     // Without the `<>` of a generic type.
     let is_named = || to.name.split('<').next() == Some(site.span.of(text));
     match (site.kind, to.kind) {
         // The class in `register(Order)`. With another name, it is a property without a block that
         // is somewhere inside the type.
         (RefKind::Read, NodeKind::Type(_)) if is_named() => RefKind::TypeUse,
+        // A class overrides what it has already. An interface has nothing yet.
+        (RefKind::Override, _) if matches!(around, Some(INTERFACE | ALIAS)) => RefKind::Implements,
         (kind, _) if to.key.lang != LangId::CSharp => kind,
         // The constant in `case OrderState.Open:`
         (RefKind::TypeUse, NodeKind::Field) => RefKind::Read,

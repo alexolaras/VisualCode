@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use plat_lsp::{Answer, RelPath};
 use plat_model::{H128, Hasher128, LangId, Node, NodeId, NodeKind, TypeFlavor};
 use plat_store::{Saved, SavedFile, SavedSearch};
-use plat_syntax::{Grammar, SourceFile};
+use plat_syntax::{Grammar, Site, SourceFile};
 use rayon::prelude::*;
 
 use crate::{Answers, Folder, Graph};
@@ -185,10 +185,13 @@ impl FileLinks {
             blocks.dedup();
             targets.extend(blocks.into_iter().map(|block| (site as u32, block)));
         }
-        let count = |is: fn(&Option<Answer>) -> bool| given.iter().filter(|it| is(it)).count();
+        let sites = folder.sources[file].facts.sites.iter().zip(given);
+        let is_resolved = |(site, answer): &(&Site, &Option<Answer>)| {
+            site.is_mention() && matches!(answer, None | Some(Answer::Found(_)))
+        };
         FileLinks {
-            resolved: count(|answer| matches!(answer, None | Some(Answer::Found(_)))) as u32,
-            failed: count(|answer| matches!(answer, Some(Answer::Failed(_)))) as u32,
+            resolved: sites.filter(is_resolved).count() as u32,
+            failed: given.iter().filter(|it| matches!(it, Some(Answer::Failed(_)))).count() as u32,
             targets,
         }
     }

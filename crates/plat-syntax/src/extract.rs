@@ -2,7 +2,8 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use plat_model::{
-    CallFlavor, DeclHashes, DescKind, Descriptor, H128, Name, NodeKind, RefKind, Span, TypeFlavor,
+    CallFlavor, DeclHashes, DescKind, Descriptor, H128, LangId, Name, NodeKind, RefKind, Span,
+    TypeFlavor,
 };
 use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator as _, Tree};
 
@@ -53,6 +54,8 @@ pub struct ImplHeader {
 }
 
 /// A token that refers to something, at the exact place to ask a language server about.
+///
+/// The name of a member is one too, because it can stand in for a member of a base type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Site {
     pub kind: RefKind,
@@ -70,6 +73,14 @@ pub struct Alias {
     pub name: Span,
     /// Index of the site that refers to the real thing.
     pub site: u32,
+}
+
+impl Site {
+    /// Whether the code mentions something here. The name of a member only does that in a way, and
+    /// most of them stand for nothing but themselves.
+    pub fn is_mention(&self) -> bool {
+        self.kind != RefKind::Override
+    }
 }
 
 impl Decl {
@@ -162,6 +173,11 @@ pub fn extract(grammar: Grammar, text: &str) -> FileFacts {
         };
     }
     facts.sites = captured.sites(&facts, text);
+    if matches!(grammar.lang(), LangId::TypeScript | LangId::CSharp) {
+        let names = nodes.iter().map(|node| node.map(|(_, name)| name));
+        facts.sites.extend(overrides(&facts.decls, names));
+        facts.sites.sort_unstable_by_key(|site| (site.span, site.kind));
+    }
     facts.aliases = captured.aliases(&facts.sites);
     facts
 }
@@ -410,6 +426,32 @@ impl<'tree> Captured<'tree> {
             .filter_map(|&(name, of)| Some(Alias { name: span(name), site: site_of(of)? as u32 }))
             .collect()
     }
+}
+
+/// The names of all members that could implement or override something.
+///
+/// Those are the members of types, and functions in objects, as in `register({ run() {} })`.
+fn overrides<'tree>(decls: &[Decl], names: impl Iterator<Item = Option<Node<'tree>>>) -> Vec<Site> {
+    let is_member = |decl: &Decl, name: Option<Node>| match decl.parent {
+        Some(parent) if matches!(decls[parent as usize].kind, NodeKind::Type(_)) => {
+            decls[parent as usize].kind != NodeKind::Type(TypeFlavor::Enum)
+                && matches!(decl.kind, NodeKind::Callable(_) | NodeKind::Field)
+        }
+        _ => {
+            let is_key = |name: Node| matches!(name.kind(), "property_identifier" | "string");
+            matches!(decl.kind, NodeKind::Callable(_)) && name.is_some_and(is_key)
+        }
+    };
+    let members = decls.iter().zip(names).enumerate();
+    // Every class in JavaScript has its own.
+    let members = members.filter(|(_, (decl, _))| decl.name != "constructor");
+    let members = members.filter(|&(_, (decl, name))| is_member(decl, name));
+    let site = |(index, (decl, _)): (usize, (&Decl, _))| Site {
+        kind: RefKind::Override,
+        span: decl.name_span,
+        owner: Some(index as u32),
+    };
+    members.map(site).collect()
 }
 
 /// Inside macro arguments, a name directly followed by `(...)` is probably a
