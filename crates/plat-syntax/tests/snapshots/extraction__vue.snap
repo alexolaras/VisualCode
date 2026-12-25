@@ -16,6 +16,7 @@ declarations
    27-48  Callable(Function)   template().
 
 references
+  3:18   Write        inheritAttrs         in (file)
   7:10   Import       computed             in (file)
   7:20   Import       ref                  in (file)
   8:8    Import       BaseTable            in (file)
@@ -24,31 +25,67 @@ references
   11:15  Call         withDefaults         in props=
   11:28  Call         defineProps          in props=
   11:51  TypeUse      Column               in props=
+  11:85  Write        dense                in props=
   12:14  Call         defineEmits          in emit=
   12:42  TypeUse      Row                  in emit=
+  14:9   Read         rows                 in (file)
+  14:15  Read         reload               in (file)
   14:26  Call         useRows              in (file)
   15:16  Call         ref                  in filter=
   16:17  Call         computed             in visible=
+  16:32  Read         rows                 in visible=
+  16:37  Read         value                in visible=
   16:43  Call         filter               in visible=
   16:59  Call         matches              in visible=
+  16:72  Read         filter               in visible=
+  16:79  Read         value                in visible=
   18:23  TypeUse      Row                  in matches().
   19:10  Call         String               in matches().
+  19:21  Read         id                   in matches().
   19:25  Call         includes             in matches().
   22:24  TypeUse      Row                  in onSelect().
   22:32  Call         emit                 in onSelect().
   23:1   Call         defineExpose         in (file)
+  23:16  Read         reload               in (file)
   28:4   Render       BaseTable            in template().
+  29:21  Read         filter               in template().
+  30:15  Write        dense                in template().
+  30:22  Read         props                in template().
+  30:28  Read         dense                in template().
+  30:35  Write        empty                in template().
   30:42  Call         isEmpty              in template().
+  30:50  Read         visible              in template().
   32:17  Call         onSelect             in template().
   33:29  Call         reload               in template().
   33:39  Call         focusFirst           in template().
   34:29  Call         goTo                 in template().
+  37:17  Read         visible              in template().
+  37:25  Read         length               in template().
+  37:39  Read         title                in template().
   37:72  Call         formatTitle          in template().
+  37:84  Read         title                in template().
   38:13  Render       Item                 in template().
   38:41  Call         lookup               in template().
   40:38  Call         sorted               in template().
+  40:45  Read         visible              in template().
+  40:61  Read         row                  in template().
+  40:65  Read         id                   in template().
   41:8   Render       row-view             in template().
+  41:23  Read         index                in template().
   41:31  Call         limit                in template().
+  41:46  Read         row                  in template().
   41:53  TypeUse      Row                  in template().
+  41:67  Read         api                  in template().
+  41:71  Read         rows                 in template().
   41:76  Call         remove               in template().
+  42:21  Read         row                  in template().
+  42:25  Read         id                   in template().
+  42:32  Read         index                in template().
   42:44  Call         pad                  in template().
+  42:48  Read         index                in template().
+  42:57  Read         index                in template().
+  46:20  Read         filter               in template().
+  46:45  Write        filter               in template().
+  46:54  Read         $event               in template().
+  46:61  Read         target               in template().
+  46:68  Read         value                in template().

@@ -138,6 +138,54 @@ fn broken_vue_files_end_somewhere() {
     assert!(!extract(Grammar::Vue, odd).has_errors);
 }
 
+/// Marked with `*` is what refers to something that may be on the map. All other names in
+/// expressions are local.
+#[test]
+fn local_names_are_no_references() {
+    let cases = [
+        "const size = 1; const twice = () => *size * 2;",
+        "function f(a, [b], { *c, *d: e, *g = *size }, ...h) { return [a, b, c, *d, e, g, h]; }",
+        "const f = item => { item; *other; }",
+        "function f() { size = 1; { let size; size; } { var size; } }",
+        "function f() { for (var size of *list) {} size; }",
+        "function f() { *size; { let size; size; } *size; }",
+        "function f() { for (const [i] of *list) i; for (let j = 0; ; j++) j; *i; *j; }",
+        "function f() { for (i of *list) *i; [i, j] = [*j, *i]; }",
+        "try { *risky(); } catch (error) { error; } finally { *error; }",
+        "switch (*kind) { case 1: let size = 2; size; } *size;",
+        // The object gets a value, even if nobody else can see where that comes from.
+        "function f(size, a) { *create({ *size, *width: size, [a]: 1 }); }",
+        // Only the first name of these can be a local one.
+        "function f(a) { a.*b.*c(); a[*b]; a.*b = 1; a++; delete a.*b; }",
+        // A function has a block, also if it is inside another one.
+        "function f(run) { { function run() {} *run; } run; }",
+        "function f(run) { { const all = { run() {} }; run; } }",
+        "function f() { const run = () => {}; run(); *start(run); }",
+        // To export something is not to use it.
+        "const size = 1; export { size }; export default size;",
+    ];
+    for marked in cases {
+        let mut text = String::new();
+        let mut expected = Vec::new();
+        for part in marked.split_inclusive('*') {
+            text.push_str(part.trim_end_matches('*'));
+            // A star before a space multiplies.
+            let rest = &marked[part.as_ptr() as usize + part.len() - marked.as_ptr() as usize..];
+            if rest.starts_with(' ') {
+                text.push('*');
+            } else if part.ends_with('*') {
+                expected.push(text.len() as u32);
+            }
+        }
+        for grammar in [Grammar::JavaScript, Grammar::TypeScript, Grammar::Tsx] {
+            let facts = extract(grammar, &text);
+            assert!(!facts.has_errors, "{text}");
+            let sites: Vec<u32> = facts.sites.iter().map(|site| site.span.start).collect();
+            assert_eq!(sites, expected, "{grammar:?}: {text}");
+        }
+    }
+}
+
 #[test]
 fn broken_code_still_yields_facts() {
     let facts = extract(Grammar::Rust, "fn whole() { a(); }\nfn broken( {\nstruct S;\n");

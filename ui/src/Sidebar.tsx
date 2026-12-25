@@ -161,11 +161,13 @@ export function Sidebar({ selected, version, note, onGo, onProblem }: Props) {
           {!isUnknown && (
             <>
               <Relations title="Used by" className="in" arrow="→" of={details.usedBy} onGo={onGo} />
+              {details.usedBy.total === 0 && (
+                <p className="quiet">
+                  It can still be in use. Calls through an interface lead to the interface, and some names are
+                  only looked up while the program runs.
+                </p>
+              )}
               <Relations title="Uses" className="out" arrow="←" of={details.uses} onGo={onGo} />
-              <p className="quiet">
-                These are calls, imports, types and writes. Code that only reads a value, or passes a function
-                on without calling it, is not included yet.
-              </p>
             </>
           )}
         </div>

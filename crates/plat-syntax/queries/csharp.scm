@@ -67,6 +67,8 @@
   (tuple_expression (argument (identifier) @ref.write))
   (tuple_expression (argument (member_access_expression name: (identifier) @ref.write)))])
 (with_initializer (identifier) @ref.write)
+; `[Column(Order = 1)]`
+(attribute_argument name: (identifier) @ref.write "=")
 (postfix_unary_expression [
   (identifier) @ref.write
   (member_access_expression name: (identifier) @ref.write)] ["++" "--"])
@@ -117,9 +119,25 @@
   (qualified_name name: (identifier) @ref.type)
   (qualified_name name: (generic_name (identifier) @ref.type))])
 ; `x is Order` and `x as Order`
-(is_expression right: [(identifier) @ref.type (generic_name (identifier) @ref.type)])
+(is_expression right: [
+  (identifier) @ref.type
+  (generic_name (identifier) @ref.type)
+  (qualified_name name: (identifier) @ref.type)
+  (qualified_name name: (generic_name (identifier) @ref.type))])
 (as_expression right: [(identifier) @ref.type (generic_name (identifier) @ref.type)])
 ; In `case Order:` the name is a type or a constant.
 (constant_pattern [(identifier) @ref.type (generic_name (identifier) @ref.type)])
 (explicit_interface_specifier [(identifier) @ref.type (generic_name (identifier) @ref.type)])
 (union_case_list [(identifier) @ref.type (generic_name (identifier) @ref.type)])
+
+; What is left are values that are read, and methods that are passed on.
+(lvalue_expression/identifier) @ref.read
+(lvalue_expression/generic_name (identifier) @ref.read)
+(member_access_expression name: [
+  (identifier) @ref.read
+  (generic_name (identifier) @ref.read)])
+(member_binding_expression name: [
+  (identifier) @ref.read
+  (generic_name (identifier) @ref.read)])
+; `order is { Total: > 0 }`
+(subpattern . (identifier) @ref.read . ":")

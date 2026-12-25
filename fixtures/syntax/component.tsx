@@ -16,6 +16,8 @@ export const Dialog = ({ title, onClose }: Props) => {
       <Button onClick={close}>{title}</Button>
       <Icons.Close size={16} />
       <Generic<string> value="x" />
+      <Theme.Provider value={theme}>{items.map(renderItem)}</Theme.Provider>
+      <Menu.Section.Row hidden {...rest}></Menu.Section.Row>
     </div>
   );
 };

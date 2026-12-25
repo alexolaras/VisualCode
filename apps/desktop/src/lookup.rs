@@ -151,6 +151,7 @@ fn how(kind: RefKind, count: u32) -> String {
         RefKind::Call => "call",
         RefKind::Render => "render",
         RefKind::TypeUse => "type use",
+        RefKind::Read => "read",
         RefKind::Write => "write",
         RefKind::Macro => "macro call",
         RefKind::Decorate => "decorator",

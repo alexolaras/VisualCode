@@ -17,10 +17,27 @@ references
   3:6    Render       card-title           in template().
   3:24   Call         title                in template().
   3:36   Call         $t                   in template().
+  4:38   Read         count                in template().
   4:44   Write        value                in template().
+  5:33   Read         count                in template().
   10:8   Import       CardTitle            in (file)
   11:10  Import       save                 in (file)
+  14:5   Write        name                 in (file)
+  15:5   Write        components           in (file)
+  15:19  Read         CardTitle            in (file)
+  16:5   Write        props                in (file)
+  16:14  Write        id                   in (file)
+  16:20  Write        type                 in (file)
+  16:26  Read         Number               in (file)
+  16:34  Write        required             in (file)
+  18:18  Write        count                in data().
+  18:27  Write        value                in data().
+  20:5   Write        computed             in (file)
+  22:25  Read         id                   in title().
   22:28  Call         toString             in title().
+  25:5   Write        watch                in (file)
   27:18  Call         load                 in id().
+  30:5   Write        methods              in (file)
   32:13  Call         save                 in open().
+  32:23  Read         id                   in open().
   34:29  Call         fetchCard            in load().

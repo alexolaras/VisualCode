@@ -9,6 +9,7 @@ use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator as _, Tree};
 use crate::Grammar;
 use crate::grammar::{Capture, Syntax};
 use crate::hashing::DeclHasher;
+use crate::locals::Locals;
 use crate::surroundings::Surroundings;
 use crate::vue::extract_component;
 
@@ -60,9 +61,10 @@ pub struct Site {
     pub owner: Option<u32>,
 }
 
-/// A name that only stands for something else, as in C#'s `using Rule = Shop.IPriceRule`.
+/// A name that only stands for something else, as in C#'s `using Rule = Shop.IPriceRule` or in an
+/// import.
 ///
-/// The C# server leads to the alias and stops there. Other servers look through them.
+/// The C# server leads to the alias and stops there. TypeScript's sometimes does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Alias {
     pub name: Span,
@@ -92,6 +94,12 @@ impl FileFacts {
             candidate = decl.parent;
         }
         candidate
+    }
+
+    /// Whether a declaration is another one or around it. `None` stands for the file.
+    pub fn is_around(&self, outer: Option<u32>, inner: Option<u32>) -> bool {
+        let outwards = |&decl: &u32| self.decls[decl as usize].parent;
+        outer.is_none() || std::iter::successors(inner, outwards).any(|decl| Some(decl) == outer)
     }
 
     /// The part of a declaration's symbol key that this file alone determines.
@@ -153,7 +161,7 @@ pub fn extract(grammar: Grammar, text: &str) -> FileFacts {
             None => hasher.hash_statements(&captured.statements),
         };
     }
-    facts.sites = captured.sites(&facts);
+    facts.sites = captured.sites(&facts, text);
     facts.aliases = captured.aliases(&facts.sites);
     facts
 }
@@ -177,6 +185,8 @@ struct Captured<'tree> {
     macro_calls: Vec<Node<'tree>>,
     /// The new name and what it stands for.
     aliases: Vec<(Node<'tree>, Node<'tree>)>,
+    /// Where variables and parameters get their names.
+    locals: Vec<Node<'tree>>,
     /// The statements of a C# file that are outside of any type.
     statements: Vec<Node<'tree>>,
 }
@@ -220,6 +230,8 @@ impl<'tree> Captured<'tree> {
                         found.add_ref(pattern, node, Some(kind));
                     }
                     Capture::Alias => alias = Some(node),
+                    Capture::Unused => {}
+                    Capture::Local => found.locals.push(node),
                     Capture::Ignore => found.add_ref(pattern, node, None),
                     Capture::MacroTokens => collect_macro_calls(node, &mut found.macro_calls),
                 }
@@ -366,9 +378,21 @@ impl<'tree> Captured<'tree> {
         (decls, nodes)
     }
 
-    fn sites(&self, facts: &FileFacts) -> Vec<Site> {
+    fn sites(&self, facts: &FileFacts, text: &str) -> Vec<Site> {
         let names: HashSet<Span> = facts.decls.iter().map(|decl| decl.name_span).collect();
-        let captured = self.refs.values().filter_map(|&(_, node, kind)| Some((span(node), kind?)));
+        let mut locals = Locals::default();
+        self.locals.iter().for_each(|&name| locals.add(name, true, text));
+        self.decls.values().for_each(|decl| locals.add(decl.name, false, text));
+        let captured = self.refs.values().filter_map(|&(_, node, kind)| Some((node, kind?)));
+        let captured = captured.filter_map(|(node, kind)| {
+            let kind = match node.kind() {
+                _ if !locals.covers(node, text) => kind,
+                // `{ size }` with a local variable still sets the `size` of the object.
+                "shorthand_property_identifier" => RefKind::Write,
+                _ => return None,
+            };
+            Some((span(node), kind))
+        });
         let in_macros = self.macro_calls.iter().map(|&node| (span(node), RefKind::Call));
         let mut sites: Vec<_> = captured
             .chain(in_macros)
@@ -380,7 +404,7 @@ impl<'tree> Captured<'tree> {
     }
 
     fn aliases(&self, sites: &[Site]) -> Vec<Alias> {
-        let site_of = |node| sites.iter().position(|site| site.span == span(node));
+        let site_of = |node| sites.binary_search_by_key(&span(node), |site| site.span).ok();
         let aliases = self.aliases.iter();
         aliases
             .filter_map(|&(name, of)| Some(Alias { name: span(name), site: site_of(of)? as u32 }))

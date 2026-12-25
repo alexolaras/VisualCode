@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
-use plat_model::{NodeId, RefKind};
+use plat_model::{LangId, Node, NodeId, NodeKind, RefKind, TypeFlavor};
+use plat_syntax::{Site, SourceFile};
 
 use crate::{Folder, Graph, Links};
 
@@ -26,14 +27,64 @@ pub type Wires = HashMap<NodeId, Vec<Wire>>;
 /// Every reference that leads from one block to another, in an order that does not vary.
 pub fn references(folder: &Folder, graph: &Graph, links: &Links) -> Vec<Reference> {
     let mut references = Vec::new();
-    for (file, site, to) in links.iter() {
-        let site = &folder.sources[file].facts.sites[site as usize];
-        if let Some(from) = graph.block(file, site.owner).filter(|&from| from != to) {
-            references.push(Reference { from, to, kind: site.kind });
+    for (file, targets) in links.iter() {
+        let SourceFile { facts, text, .. } = &folder.sources[file];
+        for (position, &(index, to)) in targets.iter().enumerate() {
+            let site = &facts.sites[index as usize];
+            // `Order.create()` is one reference to `create`, and not also one to the `Order` around
+            // it. The same goes for `COLORS.red`, where both names lead to `COLORS`.
+            let later = targets[position..].iter().skip_while(|(later, _)| *later == index);
+            let mut next = later.take_while(|(next, _)| *next == index + 1);
+            if next.any(|&(_, member)| is_inside(graph, member, to))
+                && is_member(site, &facts.sites[index as usize + 1], text)
+            {
+                continue;
+            }
+            if let Some(from) = graph.block(file, site.owner).filter(|&from| from != to) {
+                let kind = kind(site, text, graph.node(from), graph.node(to));
+                references.push(Reference { from, to, kind });
+            }
         }
     }
     references.sort_unstable();
     references
+}
+
+/// Whether a block is another one, or somewhere inside it.
+fn is_inside(graph: &Graph, mut inner: NodeId, outer: NodeId) -> bool {
+    // Containers come before their contents.
+    while inner > outer {
+        let Some(parent) = graph.node(inner).parent else { return false };
+        inner = parent;
+    }
+    inner == outer
+}
+
+/// Whether the second name is that of a member of the first.
+fn is_member(object: &Site, member: &Site, text: &str) -> bool {
+    let between = text.get(object.span.end as usize..member.span.start as usize);
+    matches!(between.map(str::trim), Some("." | "?." | "!."))
+}
+
+/// What a reference does, now that its target is known. The syntax tree cannot always tell.
+fn kind(site: &Site, text: &str, from: &Node, to: &Node) -> RefKind {
+    const INTERFACE: NodeKind = NodeKind::Type(TypeFlavor::Interface);
+    // Without the `<>` of a generic type.
+    let is_named = || to.name.split('<').next() == Some(site.span.of(text));
+    match (site.kind, to.kind) {
+        // The class in `register(Order)`. With another name, it is a property without a block that
+        // is somewhere inside the type.
+        (RefKind::Read, NodeKind::Type(_)) if is_named() => RefKind::TypeUse,
+        (kind, _) if to.key.lang != LangId::CSharp => kind,
+        // The constant in `case OrderState.Open:`
+        (RefKind::TypeUse, NodeKind::Field) => RefKind::Read,
+        // `class Order : Entity` looks the same for a class and an interface.
+        (RefKind::Extends, INTERFACE) if from.kind != INTERFACE => RefKind::Implements,
+        (RefKind::Implements, NodeKind::Type(flavor)) if flavor != TypeFlavor::Interface => {
+            RefKind::Extends
+        }
+        (kind, _) => kind,
+    }
 }
 
 /// Draws each reference once: in the scope where it leads from one block to another.

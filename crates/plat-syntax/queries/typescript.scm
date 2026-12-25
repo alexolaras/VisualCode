@@ -39,5 +39,18 @@
   (generic_type name: (nested_type_identifier name: (type_identifier) @ref.implements))])
 
 (type_identifier) @ref.type
+; `typeof config`, `typeof config.port`
+(type_query [
+  (identifier) @ref.type
+  (member_expression
+    object: (identifier)? @ref.type
+    property: (property_identifier) @ref.type)])
+; The namespace or enum in `Shape.Square`
+(nested_type_identifier module: (identifier) @ref.type)
+; `Order["id"]`
+(lookup_type (literal_type (string (string_fragment) @ref.type)))
 
 (import_require_clause source: (string (string_fragment) @ref.import))
+
+(required_parameter pattern: (identifier) @local)
+(optional_parameter pattern: (identifier) @local)

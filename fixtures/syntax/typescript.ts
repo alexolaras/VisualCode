@@ -80,3 +80,16 @@ import "./polyfill";
 import legacy = require("./legacy");
 export * as shapes from "./shapes";
 export const lazy = () => import("./lazy");
+
+// Reads, writes, and functions that are passed on.
+let limits = { fast: 1, ...defaults };
+const { fast, safe: slow = 2 } = limits;
+function drain(queue: Shape["size"][], { deep, inner: near }: LoaderOptions["nested"]) {
+  counter += limits?.fast! + queue.length;
+  queue.forEach(overload);
+  setTimeout(helper, slow);
+  const options: typeof limits.fast | Mode.Fast = near ? Mode.Safe : fast;
+  return createLoader({ root: "", deep, options, counter });
+}
+export { drain, limits as bounds };
+export default drain;

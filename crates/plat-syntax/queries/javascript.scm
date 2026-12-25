@@ -8,3 +8,5 @@
 (class_heritage [
   (identifier) @ref.extends
   (member_expression property: (property_identifier) @ref.extends)])
+
+(formal_parameters (identifier) @local)

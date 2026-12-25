@@ -4,6 +4,7 @@
 ; @ref.KIND   the exact token whose definition the language server should look up
 ; @ignore     a token that is never a reference
 ; @alias      a new name for the reference in the same pattern
+; @local      a new name that only the code around it knows. What it stands for is no block
 ;
 ; When several patterns capture the same node, the one written first wins.
 

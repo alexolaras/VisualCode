@@ -13,7 +13,7 @@ use plat_syntax::SourceFile;
 use crate::answer_key::AnswerKey;
 use crate::corpus::{REPOS, Repo};
 
-/// Share of calls that must lead to the same declaration as in the answer key.
+/// Share of calls, and of reads, that must lead to the same declaration as in the answer key.
 fn bar(lang: LangId) -> f64 {
     match lang {
         // Both sides are rust-analyzer. A single difference means we lose answers.
@@ -123,7 +123,19 @@ async fn check(repo: &Repo) -> Result<bool> {
                 let [start, end] = [span.start, span.end].map(|offset| lines.utf16(text, offset));
                 join(&Location { place: Place::Inside(file.clone()), start, end }, files)
             };
-            let expected: Vec<Joined> = expected.iter().map(at).collect();
+            // The key says what a server would say, so its aliases lead on in the same way.
+            let follow = |target| match target {
+                Joined::Alias(home, alias) if home == *file => {
+                    let alias = source.facts.sites[alias as usize].span.start;
+                    let targets = key.targets(file, alias).unwrap_or_default().iter().map(at);
+                    targets.filter(|it| !matches!(it, Joined::Alias(..))).collect()
+                }
+                target => vec![target],
+            };
+            let expected: Vec<Joined> = expected.iter().map(at).flat_map(follow).collect();
+            if expected.is_empty() {
+                continue;
+            }
             let home = match site.owner {
                 Some(owner) => Joined::Decl(file.clone(), owner),
                 None => Joined::File(file.clone()),
@@ -169,7 +181,7 @@ async fn check(repo: &Repo) -> Result<bool> {
         "  {:<12}{:>10}{:>10}{:>10}{:>9}{:>11}{:>8}",
         "", "found", "in key", "agree", "missing", "different", "failed"
     );
-    let mut calls = (0, 0);
+    let (mut calls, mut reads) = ((0, 0), (0, 0));
     let mut failed = 0;
     let total: usize = tallies.values().map(|tally| tally.references).sum();
     for (kind, tally) in &tallies {
@@ -183,21 +195,32 @@ async fn check(repo: &Repo) -> Result<bool> {
             tally.different,
             tally.failed,
         );
-        failed += tally.failed;
-        if matches!(kind, RefKind::Call | RefKind::Instantiate | RefKind::Render) {
-            calls = (calls.0 + tally.agree, calls.1 + tally.in_key);
-        }
         for (_, example) in examples.iter().filter(|(of, _)| of == kind).take(3) {
             println!("      {example}");
         }
+        failed += tally.failed;
+        let sum = match kind {
+            RefKind::Call | RefKind::Instantiate | RefKind::Render => &mut calls,
+            RefKind::Read => &mut reads,
+            _ => continue,
+        };
+        *sum = (sum.0 + tally.agree, sum.1 + tally.in_key);
     }
-    let share = calls.0 as f64 / calls.1.max(1) as f64;
+    // We do not look for reads in all languages yet.
+    let share =
+        |(agree, all): (usize, usize)| if all == 0 { 1.0 } else { agree as f64 / all as f64 };
+    let is_enough = |sum| share(sum) >= bar(repo.lang);
+    let of_reads = match reads.1 {
+        0 => String::new(),
+        all => format!(" and {:.3}% of {all} reads", 100.0 * share(reads)),
+    };
     // A server that knows it is missing something proves nothing.
-    let passed = share >= bar(repo.lang) && failed == 0 && calls.1 > 0 && !warned;
+    let passed = is_enough(calls) && is_enough(reads) && failed == 0 && calls.1 > 0 && !warned;
     println!(
-        "  {}: {:.3}% of {} calls agree, {failed} lookups failed, {:.1}% of all references resolved\n",
+        "  {}: {:.3}% of {} calls{of_reads} agree, {failed} lookups failed, {:.1}% of all \
+         references resolved\n",
         if passed { "pass" } else { "FAIL" },
-        100.0 * share,
+        100.0 * share(calls),
         calls.1,
         100.0 * found as f64 / total.max(1) as f64,
     );
@@ -207,8 +230,7 @@ async fn check(repo: &Repo) -> Result<bool> {
 /// Whether a target is the declaration that a reference is in, or one around that.
 fn is_around(target: &Joined, file: &RelPath, owner: Option<u32>, source: &SourceFile) -> bool {
     let Joined::Decl(target_file, target) = target else { return false };
-    let outwards = |&decl: &u32| source.facts.decls[decl as usize].parent;
-    target_file == file && std::iter::successors(owner, outwards).any(|decl| decl == *target)
+    target_file == file && source.facts.is_around(Some(*target), owner)
 }
 
 /// Whether two targets are the same thing, given what is known about the answer key.

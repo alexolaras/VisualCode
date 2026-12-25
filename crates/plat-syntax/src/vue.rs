@@ -117,12 +117,13 @@ impl FileFacts {
                     };
                     let facts = extract(grammar, &code);
                     self.has_errors |= facts.has_errors;
-                    for site in facts.sites {
-                        add(site.kind, offset + site.span.start as usize, site.span.len() as usize);
-                    }
                     // `@click="save"` calls it just like `@click="save()"` does.
-                    if let Some(name) = last_name(&code).filter(|_| *handler) {
-                        add(RefKind::Call, offset + name.start, name.len());
+                    let called = last_name(&code).filter(|_| *handler);
+                    for site in facts.sites {
+                        let (start, length) = (site.span.start as usize, site.span.len() as usize);
+                        let is_called = called.as_ref().is_some_and(|name| name.start == start);
+                        let kind = if is_called { RefKind::Call } else { site.kind };
+                        add(kind, offset + start, length);
                     }
                     feed_code(grammar, &code, &mut hasher);
                 }

@@ -72,12 +72,12 @@ impl Project {
         let mut wires = Vec::new();
         for (site, answer) in source.facts.sites.iter().zip(&answers) {
             let line = source.lines.utf8(site.span.start).line + 1;
-            for target in self.targets(answer) {
-                let target = match target {
-                    // The alias is in this file, so its answer is at hand.
-                    Joined::Alias(_, site) => self.targets(&answers[site as usize]).remove(0),
-                    target => target,
-                };
+            let follow = |target| match target {
+                // The alias is in this file, so its answer is at hand.
+                Joined::Alias(_, site) => self.targets(&answers[site as usize]),
+                target => vec![target],
+            };
+            for target in self.targets(answer).into_iter().flat_map(follow) {
                 let target = match target {
                     Joined::Decl(file, index) => {
                         let path = self.files[&file].facts.local_path(index);
@@ -85,8 +85,8 @@ impl Project {
                         format!("{file} {path}")
                     }
                     Joined::File(file) => file.to_string(),
-                    Joined::Alias(..) => unreachable!("an alias for an alias"),
-                    Joined::Outside(_) => continue,
+                    // An import that leads to itself is one of something that is not there.
+                    Joined::Alias(..) | Joined::Outside(_) => continue,
                 };
                 wires.push(format!("{line} {} -> {target}", site.span.of(&source.text)));
             }
@@ -205,8 +205,10 @@ async fn csharp() {
         "4 Order -> Core/Order.cs Shop/Order#",
         "4 Order -> Core/Order.Payment.cs Shop/Order#",
         "4 new -> Core/Order.cs Shop/Order#Order().",
+        "5 order -> App/Program.cs Program#",
         "5 Add -> Core/Order.cs Shop/Order#Add().",
         "5 OrderLine -> Core/Order.cs Shop/OrderLine#",
+        "6 order -> App/Program.cs Program#",
         "6 Pay -> Core/Order.Payment.cs Shop/Order#Pay().",
         "6 Discount -> Core/Pricing.cs Shop/Pricing/Discount#",
     ];
@@ -214,8 +216,12 @@ async fn csharp() {
     let expected = [
         "7 Audited -> Core/Audit/Receipt.cs Shop/Audit/AuditedAttribute#",
         "10 OrderLine -> Core/Order.cs Shop/OrderLine#",
+        // A parameter is in the declaration that it belongs to.
+        "12 id -> Core/Order.cs Shop/Order#",
         "14 this -> Core/Order.cs Shop/Order#",
         "16 OrderLine -> Core/Order.cs Shop/OrderLine#",
+        "16 _lines -> Core/Order.cs Shop/Order#_lines.",
+        "16 line -> Core/Order.cs Shop/Order#Add().",
         "18 Receipt -> Core/Audit/Receipt.cs Shop/Audit/`Receipt<>`#",
     ];
     assert_eq!(project.wires("Core/Order.cs").await, expected);
@@ -223,12 +229,20 @@ async fn csharp() {
         "1 IPriceRule -> Core/Pricing.cs Shop/Pricing/IPriceRule#",
         // Through the alias on the first line.
         "9 Rule -> Core/Pricing.cs Shop/Pricing/IPriceRule#",
+        "11 _lines -> Core/Order.cs Shop/Order#_lines.",
+        "11 rule -> Core/Order.Payment.cs Shop/Order#Pay().",
         "11 Apply -> Core/Pricing.cs Shop/Pricing/IPriceRule#Apply().",
+        "11 line -> Core/Order.Payment.cs Shop/Order#Pay().",
+        "11 Price -> Core/Order.cs Shop/OrderLine#Price.",
         "12 OnPaid -> Core/Order.cs Shop/Order#OnPaid().",
         "12 Receipt -> Core/Audit/Receipt.cs Shop/Audit/`Receipt<>`#",
+        "12 total -> Core/Order.Payment.cs Shop/Order#Pay().",
+        "13 total -> Core/Order.Payment.cs Shop/Order#Pay().",
         "13 Rounded -> Core/Pricing.cs Shop/Pricing/Money#Rounded().",
         "16 Receipt -> Core/Audit/Receipt.cs Shop/Audit/`Receipt<>`#",
+        "16 Receipt -> Core/Audit/Receipt.cs Shop/Audit/Receipt#",
         "16 Print -> Core/Audit/Receipt.cs Shop/Audit/Receipt#Print().",
+        "16 receipt -> Core/Order.Payment.cs Shop/Order#OnPaid().",
     ];
     assert_eq!(project.wires("Core/Order.Payment.cs").await, expected);
     // The compiler makes this class of the statements in `Program.cs`.
@@ -261,14 +275,22 @@ async fn vue() {
         "4 describe -> src/cart.ts describe().",
         "4 Item -> src/cart.ts Item#",
         "6 Item -> src/cart.ts Item#",
+        "6 name -> src/cart.ts Item#name.",
+        "9 items -> src/App.vue items=",
+        "9 name -> src/cart.ts Item#name.",
         "14 CartLine -> src/components/CartLine.vue",
+        "14 items -> src/App.vue items=",
         "14 describe -> src/cart.ts describe().",
+        "14 item -> src/App.vue template().",
         "14 addOne -> src/App.vue addOne().",
         "15 old-button -> src/components/OldButton.vue",
         "15 addOne -> src/App.vue addOne().",
     ];
     assert_eq!(project.wires("src/App.vue").await, expected);
-    assert_eq!(project.wires("src/main.ts").await, ["1 App -> src/App.vue"]);
+    assert_eq!(
+        project.wires("src/main.ts").await,
+        ["1 App -> src/App.vue", "3 App -> src/App.vue"]
+    );
     let expected = [
         "2 remove -> src/components/CartLine.vue remove().",
         "8 emit -> src/components/CartLine.vue emit=",

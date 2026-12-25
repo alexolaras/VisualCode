@@ -120,3 +120,12 @@ public static class OrderExtensions
         public bool IsPaid() => order.State is OrderState.Paid;
     }
 }
+
+public partial class Order
+{
+    [Obsolete("Use Total", DiagnosticId = nameof(Total))]
+    public bool IsLate(Order other) =>
+        other is { State: OrderState.Open, _lines.Count: > Limit } && other._lines.Exists(IsOpen<int>)
+        && Limits.All.TryGetValue(key: other.Id, out var limit) && this.State is OrderState.Paid
+        && other?.ShipTo?.City == Shop.Core.Config.City;
+}

@@ -12,17 +12,18 @@ by its name, and see what uses it and what it uses. You cannot read or search th
 
 | | Measured | Goal |
 |---|---|---|
-| Calls that lead where another tool says: TypeScript, in excalidraw | 100% of 32,155 | 99.9% |
-| the same for Vue, in element-plus | 99.99% of 7,883 | 99.9% |
+| Calls that lead where another tool says: TypeScript, in excalidraw | 100% of 32,118 | 99.9% |
+| the same for Vue, in element-plus | 99.99% of 7,500 | 99.9% |
 | the same for C#, in Jellyfin | 99.99% of 13,486 | 99.9% |
 | the same for C#, in Kavita | 100% of 33,287 | 99.9% |
 | the same for Rust, in ripgrep | 100% of 9,258 | 100% |
+| Values that are read, in the same places without Rust, worst of four | 99.97% of 58,040 | 99.9% |
 | Opening excalidraw, 278,000 lines: until its 10,919 blocks appear | 0.7 s | 2 s |
-| until its wires appear | 14 s | 45 s |
-| Opening it again: until all of that appears | 0.7 s | 1 s |
+| until its wires appear | 16 s | 45 s |
+| Opening it again: until all of that appears | 0.9 s | 1 s |
 | Opening Jellyfin, 280,000 lines: until its 18,431 blocks appear | 1.3 s | 2 s |
-| until its wires appear | 92 to 103 s | |
-| Opening it again: until all of that appears | 1.0 s | |
+| until its wires appear | 115 s | |
+| Opening it again: until all of that appears | 1.1 s | |
 | Frame time while moving around in it, 95th percentile | 13.5 ms | 16.7 ms |
 | Wire crossings compared with ELK, worst of ten real scopes | 1.13 times | 1.3 times |
 
@@ -43,8 +44,9 @@ we lose nothing, not that the compiler is right.
 For a package, a folder or a class, the lists have everything that leads in or out, with the blocks inside that it is
 about. That is how to see which calls a wire on the map stands for.
 
-The lists contain calls, imports, types and writes. Code that only reads a value, or passes a function on without
-calling it (`onClick={save}`), is missing.
+The lists contain calls, imports, types, reads and writes. A function that is passed on without being called, as in
+`onClick={save}`, counts as read. A call through an interface leads to the interface, so what implements it can look
+unused. [Decision 15](docs/decisions/0015-what-counts-as-a-reference.md) has the details.
 
 ## Languages
 

@@ -45,9 +45,19 @@
 (augmented_assignment_expression left: (member_expression property: [(property_identifier) (private_property_identifier)] @ref.write))
 (update_expression argument: (member_expression property: [(property_identifier) (private_property_identifier)] @ref.write))
 
-(import_clause (identifier) @ref.import)
-(namespace_import (identifier) @ref.import)
-(import_specifier name: (identifier) @ref.import)
+(assignment_expression left: (identifier) @ref.write)
+(augmented_assignment_expression left: (identifier) @ref.write)
+(update_expression argument: (identifier) @ref.write)
+
+; To export something is not to use it.
+(export_statement "default" value: (identifier) @ignore)
+(export_statement !source (export_clause (export_specifier name: (identifier) @ignore)))
+
+; Servers often lead to the import instead of what it stands for.
+(import_clause (identifier) @ref.import @alias)
+(namespace_import (identifier) @ref.import @alias)
+(import_specifier name: (identifier) @ref.import @alias !alias)
+(import_specifier name: (identifier) @ref.import alias: (identifier) @alias)
 (export_specifier name: (identifier) @ref.import)
 
 ; These imports name nothing in particular, and refer to the file as a whole.

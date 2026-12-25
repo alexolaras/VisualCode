@@ -734,6 +734,79 @@ mod tests {
         assert_eq!(relations("shop"), [vec![], Vec::<String>::new()]);
     }
 
+    #[test]
+    fn reads_and_writes_count_like_calls() {
+        let files = [
+            SHOP[0],
+            ("save.ts", "export function save() {}\nexport const LIMITS = { depth: { most: 3 } };"),
+            ("form.ts", "class Form { static open() {} close() {} title = ''; }"),
+            (
+                "main.ts",
+                "const actions = { run: save };
+                 function limit() { return LIMITS.depth.most + LIMITS?.depth; }
+                 function rename(form) { form.title = form.title + 1; Form.open(); }
+                 function start() { register(Form); LIMITS.toString(); }
+                 const current = new Form();
+                 function end() { current.close(); }",
+            ),
+        ];
+        let project = Project::new("reads", TS, &files);
+        let map = project.search(&project.open());
+        let users = |name| {
+            let kinds = |relation: &Relation| {
+                let user = &map.graph.node(relation.other).name;
+                format!("{user} {:?}", relation.kinds)
+            };
+            let relations = map.relations(block(&map, name)).used_by;
+            relations.iter().map(kinds).collect::<Vec<_>>()
+        };
+        assert_eq!(users("save"), ["actions {Read: 1}"], "a function that is passed on");
+        // Each of the names leads to the variable, but the code mentions it only twice.
+        assert_eq!(users("LIMITS"), ["limit {Read: 2}", "start {Read: 1}"]);
+        assert_eq!(users("title"), ["rename {Read: 1, Write: 1}"]);
+        assert_eq!(users("open"), ["rename {Call: 1}"]);
+        // With what happens to its contents. Calling one of those does not use it in any other way.
+        let users_of_form = [
+            "rename {Call: 1, Read: 1, Write: 1}",
+            "start {TypeUse: 1}",
+            "current {Instantiate: 1}",
+            "end {Call: 1}",
+        ];
+        assert_eq!(users("Form"), users_of_form);
+        // But this has a member that is somewhere else.
+        assert_eq!(users("current"), ["end {Read: 1}"]);
+    }
+
+    /// Its syntax does not tell these apart.
+    #[test]
+    fn csharp_references_are_named_after_what_they_lead_to() {
+        let shop = "
+            interface Priced {}
+            interface Taxed : Priced {}
+            class IBase {}
+            enum State { Open }
+            class Order : IBase, Priced {
+                bool Check(State s) { switch (s) { case State.Open: return s is State.Open; } }
+            }
+            [Table(Label = 1)] class Row {}
+            class Rows { int First() { return Get(Row).Label; } }";
+        let files = [("Shop.csproj", "<Project />"), ("Shop.cs", shop)];
+        let project = Project::new("labels", &[LangId::CSharp], &files);
+        let map = project.search(&project.open());
+        let kinds = |name| {
+            let relations = map.relations(block(&map, name)).used_by;
+            let kinds = |relation: &Relation| {
+                format!("{} {:?}", map.graph.node(relation.other).name, relation.kinds)
+            };
+            relations.iter().map(kinds).collect::<Vec<_>>()
+        };
+        assert_eq!(kinds("Priced"), ["Order {Implements: 1}", "Taxed {Extends: 1}"]);
+        assert_eq!(kinds("IBase"), ["Order {Extends: 1}"]);
+        assert_eq!(kinds("Open"), ["Check {Read: 2}"]);
+        // The type itself, and something in there that is no block.
+        assert_eq!(kinds("Row"), ["First {TypeUse: 1, Read: 1}"]);
+    }
+
     /// On the map, there is only one wire between two groups.
     #[test]
     fn a_group_knows_the_blocks_behind_its_wires() {

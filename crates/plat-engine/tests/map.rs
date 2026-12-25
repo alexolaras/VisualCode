@@ -182,7 +182,7 @@ async fn a_folder_can_mix_languages() {
     let sites = program.facts.sites.iter().zip(given);
     let left_out = sites.filter(|(_, answer)| answer.is_none());
     let left_out: Vec<_> = left_out.map(|(site, _)| site.span.of(&program.text)).collect();
-    assert_eq!(left_out, ["WriteLine"]);
+    assert_eq!(left_out, ["order", "Console", "WriteLine", "order"]);
 }
 
 #[tokio::test]

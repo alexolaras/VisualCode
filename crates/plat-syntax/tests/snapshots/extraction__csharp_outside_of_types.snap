@@ -13,11 +13,17 @@ declarations
    20-20  Field                ShopOptions#Name.
 
 references
+  4:15   Read         WebApplication       in Program#
   4:30   Call         CreateBuilder        in Program#
+  4:44   Read         args                 in Program#
   5:1    Call         Configure            in Program#
+  5:11   Read         builder              in Program#
+  6:7    Read         builder              in Program#
   6:15   Call         Build                in Program#
   6:23   Call         RunAsync             in Program#
   8:23   TypeUse      WebApplicationBuilder in Program#Configure().
+  10:5   Read         builder              in Program#Configure().
+  10:13  Read         Services             in Program#Configure().
   10:22  Call         AddShop              in Program#Configure().
   10:34  Instantiate  ShopOptions          in Program#Configure().
   10:48  Write        Name                 in Program#Configure().

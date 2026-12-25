@@ -8,21 +8,39 @@ declarations
     5-5   Type(Alias)          Props#
     5-5   Field                Props#title.
     5-5   Field                Props#onClose.
-    7-21  Callable(Function)   Dialog().
-   23-25  Callable(Function)   App().
-   27-29  Value                Memo=
+    7-23  Callable(Function)   Dialog().
+   25-27  Callable(Function)   App().
+   29-31  Value                Memo=
 
 references
   1:8    Import       React                in (file)
   1:17   Import       useState             in (file)
   2:10   Import       Button               in (file)
   3:13   Import       Icons                in (file)
+  7:26   Read         title                in Dialog().
+  7:33   Read         onClose              in Dialog().
   7:44   TypeUse      Props                in Dialog().
   8:27   Call         useState             in Dialog().
-  10:5   Call         setOpen              in Dialog().
-  11:5   Call         onClose              in Dialog().
   16:8   Render       Button               in Dialog().
+  16:15  Write        onClick              in Dialog().
+  17:8   Read         Icons                in Dialog().
   17:14  Render       Close                in Dialog().
+  17:20  Write        size                 in Dialog().
   18:8   Render       Generic              in Dialog().
-  24:11  Render       Dialog               in App().
-  27:27  Call         memo                 in Memo=
+  18:24  Write        value                in Dialog().
+  19:8   Read         Theme                in Dialog().
+  19:14  Render       Provider             in Dialog().
+  19:23  Write        value                in Dialog().
+  19:30  Read         theme                in Dialog().
+  19:38  Read         items                in Dialog().
+  19:44  Call         map                  in Dialog().
+  19:48  Read         renderItem           in Dialog().
+  20:8   Read         Menu                 in Dialog().
+  20:13  Read         Section              in Dialog().
+  20:21  Render       Row                  in Dialog().
+  20:25  Write        hidden               in Dialog().
+  20:36  Read         rest                 in Dialog().
+  26:11  Render       Dialog               in App().
+  26:18  Write        title                in App().
+  29:21  Read         React                in Memo=
+  29:27  Call         memo                 in Memo=

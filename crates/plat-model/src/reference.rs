@@ -12,6 +12,8 @@ pub enum RefKind {
     TypeUse,
     Implements,
     Extends,
+    /// Its value is used. For a function, that means it is passed on without being called.
+    Read,
     Write,
     Macro,
     Decorate,

@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use crate::{Folder, LanguageServer};
 
 /// Raise this when the same code should now lead somewhere else, or has other blocks.
-const RULES: u32 = 1;
+const RULES: u32 = 2;
 
 /// How package managers note down what they have installed, inside `node_modules`.
 const NOTES: [&str; 4] =

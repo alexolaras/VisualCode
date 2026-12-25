@@ -137,12 +137,10 @@ impl Links {
         (files.collect(), searches.collect())
     }
 
-    /// Every reference that leads to a block: the file, the position of its site there, and the
-    /// block.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&RelPath, u32, NodeId)> {
-        self.files.iter().flat_map(|(file, links)| {
-            links.targets.iter().map(move |&(site, target)| (file, site, target))
-        })
+    /// The references in each file that lead to a block: the position of the site there, and the
+    /// block. In that order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&RelPath, &[(u32, NodeId)])> {
+        self.files.iter().map(|(file, links)| (file, links.targets.as_slice()))
     }
 
     /// How many references are known to lead somewhere, and how many could not be looked up.
@@ -176,7 +174,7 @@ impl FileLinks {
     ) -> FileLinks {
         let mut targets = Vec::new();
         for site in 0..given.len() {
-            let joined = answers.targets(file, site, &folder.sources);
+            let joined = answers.wired_targets(file, site, &folder.sources);
             let blocks = joined.iter().filter_map(|target| graph.target(target));
             let mut blocks: Vec<NodeId> = blocks.collect();
             if blocks.len() < joined.len() {

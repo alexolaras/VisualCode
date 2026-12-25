@@ -5,9 +5,10 @@ use futures_util::future::join_all;
 use futures_util::{StreamExt as _, stream};
 use plat_langs::{VueMapper, may_lead_inside};
 use plat_lsp::{
-    Answer, Batch, Change, Failure, Joined, Limits, RelPath, Server, ServerSpec, StartError, join,
+    Answer, Batch, Change, Failure, Joined, Limits, Location, Place, RelPath, Server, ServerSpec,
+    StartError, join,
 };
-use plat_model::{LangId, LineCol};
+use plat_model::{LangId, LineCol, NodeKind, RefKind};
 use plat_syntax::{Site, SourceFile};
 
 use crate::Folder;
@@ -151,6 +152,34 @@ async fn ask(
     Ok((by_file, problems))
 }
 
+/// Whether a reference should make no wire, because it leads to something without a block of its own:
+/// a variable, a parameter, or a property somewhere inside of a declaration.
+///
+/// Usually, the declaration around that can stand for it. But not if the reference comes from in
+/// there too, and not for the options that a call passes to a function.
+fn is_inner(
+    location: &Location,
+    file: &RelPath,
+    site: usize,
+    sources: &HashMap<RelPath, SourceFile>,
+) -> bool {
+    let Place::Inside(target) = &location.place else { return false };
+    let (from, Some(to)) = (&sources[file], sources.get(target)) else { return false };
+    let site = &from.facts.sites[site];
+    let start = to.lines.offset_of_utf16(&to.text, location.start);
+    let decl = to.facts.enclosing(start);
+    let is_name = |decl: u32| to.facts.decls[decl as usize].name_span.start == start;
+    // For `run = () => {}`, TypeScript leads to the function on the right. That is a declaration too.
+    let has_same_name = to.text[start as usize..].starts_with(site.span.of(&from.text));
+    if decl.is_some_and(is_name) || !has_same_name {
+        return false;
+    }
+    let is_function =
+        |decl: u32| matches!(to.facts.decls[decl as usize].kind, NodeKind::Callable(_));
+    target == file && to.facts.is_around(decl, site.owner)
+        || site.kind == RefKind::Write && decl.is_some_and(is_function)
+}
+
 /// Every name that is declared in these files.
 fn names<'a>(sources: impl Iterator<Item = &'a SourceFile>) -> HashSet<&'a str> {
     let mut names = HashSet::new();
@@ -163,11 +192,9 @@ fn names<'a>(sources: impl Iterator<Item = &'a SourceFile>) -> HashSet<&'a str> 
 
 impl Answers {
     /// What a server would say about some languages if names were all that counts: each one leads to
-    /// everything that is called like that.
+    /// everything that is called like that. If nothing is, it leads to where an object gets it.
     #[cfg(test)]
     pub(crate) fn by_name(folder: &Folder, langs: &[LangId]) -> Answers {
-        use plat_lsp::{Location, Place};
-
         let sources = || {
             let sources = folder.sources.iter();
             sources.filter(|(_, source)| langs.contains(&source.grammar.lang()))
@@ -180,6 +207,15 @@ impl Answers {
                     place: Place::Inside(file.clone()),
                     start: at(decl.name_span.start),
                     end: at(decl.name_span.end),
+                });
+            }
+        }
+        for (file, source) in sources() {
+            for site in source.facts.sites.iter().filter(|site| site.kind == RefKind::Write) {
+                let at = |offset| source.lines.utf16(&source.text, offset);
+                places.entry(site.span.of(&source.text)).or_insert_with(|| {
+                    let place = Place::Inside(file.clone());
+                    vec![Location { place, start: at(site.span.start), end: at(site.span.end) }]
                 });
             }
         }
@@ -206,24 +242,200 @@ impl Answers {
         site: usize,
         sources: &HashMap<RelPath, SourceFile>,
     ) -> Vec<Joined> {
-        let targets = |file: &RelPath, site: usize| {
+        self.targets_where(file, site, sources, |_, _, _| true)
+    }
+
+    /// The same without what makes no wire, see [`is_inner`].
+    pub(crate) fn wired_targets(
+        &self,
+        file: &RelPath,
+        site: usize,
+        sources: &HashMap<RelPath, SourceFile>,
+    ) -> Vec<Joined> {
+        self.targets_where(file, site, sources, |location, file, site| {
+            !is_inner(location, file, site, sources)
+        })
+    }
+
+    /// `is_wanted` has a say about each location that is not an alias, given the reference that
+    /// leads there.
+    fn targets_where(
+        &self,
+        file: &RelPath,
+        site: usize,
+        sources: &HashMap<RelPath, SourceFile>,
+        is_wanted: impl Fn(&Location, &RelPath, usize) -> bool,
+    ) -> Vec<Joined> {
+        let targets = |file: &RelPath, site: usize| -> Vec<Joined> {
             let answer = self.by_file.get(file).and_then(|answers| answers[site].as_ref());
             let locations = match answer {
                 Some(Answer::Found(locations)) => locations.as_slice(),
                 Some(Answer::NotFound | Answer::Failed(_)) | None => &[],
             };
-            locations.iter().map(|location| join(location, sources))
+            let target = |location| match join(location, sources) {
+                alias @ Joined::Alias(..) => Some(alias),
+                target => is_wanted(location, file, site).then_some(target),
+            };
+            locations.iter().filter_map(target).collect()
         };
+        // In TypeScript, an alias in another file is something that this file offers. It may have
+        // that from a library, but whoever uses it depends on the file.
+        let is_followed =
+            |home: &RelPath| home == file || sources[home].grammar.lang() != LangId::TypeScript;
         let follow = |target| match target {
-            Joined::Alias(file, site) => targets(&file, site as usize).collect(),
+            Joined::Alias(home, site) if is_followed(&home) => {
+                let mut targets = targets(&home, site as usize);
+                // An import that leads to itself is one of something that the server cannot find.
+                targets.retain(|it| !matches!(it, Joined::Alias(again, _) if *again == home));
+                targets
+            }
             target => vec![target],
         };
-        targets(file, site).flat_map(follow).collect()
+        targets(file, site).into_iter().flat_map(follow).collect()
     }
 
     /// The answers about each file, in the order of its sites. `None` where nobody was asked,
     /// because nothing in the folder has that name.
     pub fn by_file(&self) -> impl Iterator<Item = (&RelPath, &[Option<Answer>])> {
         self.by_file.iter().map(|(file, answers)| (file, answers.as_slice()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plat_syntax::Grammar;
+
+    use super::*;
+
+    /// Some files, and what a server says about them.
+    struct Code {
+        sources: HashMap<RelPath, SourceFile>,
+        answers: Answers,
+    }
+
+    /// A name in a file, with a bar before it to tell it from others: `return |size`.
+    type At<'a> = (&'a str, &'a str);
+
+    impl Code {
+        fn new(files: &[(&str, &str)]) -> Code {
+            let parse = |&(file, text): &(&str, &str)| {
+                let grammar = Grammar::for_path(file).expect("a file that we read");
+                (RelPath::new(file), SourceFile::parse(grammar, text.to_owned()))
+            };
+            let sources: HashMap<RelPath, SourceFile> = files.iter().map(parse).collect();
+            let nothing = |(file, source): (&RelPath, &SourceFile)| {
+                (file.clone(), vec![None; source.facts.sites.len()])
+            };
+            let by_file = sources.iter().map(nothing).collect();
+            Code { answers: Answers { by_file, ..Answers::default() }, sources }
+        }
+
+        fn offset(&self, (file, name): At) -> u32 {
+            let text = &self.sources[file].text;
+            let start = text.find(&name.replace('|', "")).expect("it is in the file");
+            (start + name.find('|').expect("a mark")) as u32
+        }
+
+        fn site(&self, at: At) -> usize {
+            let offset = self.offset(at);
+            let sites = &self.sources[at.0].facts.sites;
+            sites.iter().position(|site| site.span.start == offset).expect("a reference")
+        }
+
+        fn answer(&mut self, from: At, to: At) {
+            let SourceFile { lines, text, .. } = &self.sources[to.0];
+            let start = lines.utf16(text, self.offset(to));
+            let place = Place::Inside(RelPath::new(to.0));
+            let answer = Answer::Found(vec![Location { place, start, end: start }]);
+            let site = self.site(from);
+            self.answers.by_file.get_mut(from.0).expect("a file")[site] = Some(answer);
+        }
+
+        fn wired(&self, from: At) -> Vec<String> {
+            let file = RelPath::new(from.0);
+            let targets = self.answers.wired_targets(&file, self.site(from), &self.sources);
+            let describe = |target| match target {
+                Joined::Decl(file, decl) => {
+                    let path = self.sources[&file].facts.local_path(decl);
+                    path.iter().fold(format!("{file} "), |path, part| path + &part.to_string())
+                }
+                Joined::File(file) | Joined::Alias(file, _) => file.to_string(),
+                Joined::Outside(uri) => uri.to_string(),
+            };
+            targets.into_iter().map(describe).collect()
+        }
+    }
+
+    #[test]
+    fn an_import_stands_for_what_is_imported() {
+        let mut code = Code::new(&[
+            ("save.ts", "export function save() {}"),
+            ("main.ts", "import { save as store } from './save';\nconst all = { store };"),
+            ("name.ts", "import clsx from 'clsx';\nconst all = clsx('a');"),
+        ]);
+        code.answer(("main.ts", "{ |store }"), ("main.ts", "as |store"));
+        code.answer(("main.ts", "{ |save as"), ("save.ts", "|save"));
+        assert_eq!(code.wired(("main.ts", "{ |store }")), ["save.ts save()."]);
+        // This is what the server does if the library is not installed.
+        code.answer(("name.ts", "|clsx("), ("name.ts", "import |clsx"));
+        code.answer(("name.ts", "import |clsx"), ("name.ts", "import |clsx"));
+        assert_eq!(code.wired(("name.ts", "|clsx(")), [""; 0]);
+        assert_eq!(code.wired(("name.ts", "import |clsx")), [""; 0]);
+    }
+
+    #[test]
+    fn a_csharp_alias_can_hold_for_all_files() {
+        let mut code = Code::new(&[
+            ("Usings.cs", "global using Rule = Shop.IPriceRule;"),
+            ("Pricing.cs", "namespace Shop;\ninterface IPriceRule {}"),
+            ("Order.cs", "class Order { Rule rule; }"),
+        ]);
+        code.answer(("Order.cs", "|Rule"), ("Usings.cs", "|Rule"));
+        code.answer(("Usings.cs", ".|IPriceRule"), ("Pricing.cs", "|IPriceRule"));
+        assert_eq!(code.wired(("Order.cs", "|Rule")), ["Pricing.cs Shop/IPriceRule#"]);
+    }
+
+    #[test]
+    fn a_module_variable_without_a_block_stands_for_the_property_in_it() {
+        let mut code = Code::new(&[
+            ("rows.ts", "export function useRows() { return { rows: [1] }; }"),
+            (
+                "table.ts",
+                "export const { rows: all = [] } = useRows();\nconst first = () => all[0];",
+            ),
+            ("main.ts", "import { all } from './table';"),
+        ]);
+        code.answer(("table.ts", "{ |rows"), ("rows.ts", "{ |rows"));
+        code.answer(("table.ts", "=> |all"), ("table.ts", "rows: |all"));
+        assert_eq!(code.wired(("table.ts", "=> |all")), ["rows.ts useRows()."]);
+        // Others get it from this file, wherever that has it from.
+        code.answer(("main.ts", "|all"), ("table.ts", "rows: |all"));
+        assert_eq!(code.wired(("main.ts", "|all")), ["table.ts"]);
+    }
+
+    #[test]
+    fn code_does_not_use_what_is_around_it_by_using_a_name_in_there() {
+        let mut code = Code::new(&[
+            (
+                "box.ts",
+                "export class Box<T> {\n  item: T;\n  copy = () => new Box(this.item);\n}\n\
+                 const walk = () => {\n  function step() { walk(); }\n};\n\
+                 export function open(o: { path: string }) {}",
+            ),
+            ("main.ts", "import { open } from './box';\nconst file = open({ path: '' }).path;"),
+        ]);
+        code.answer(("box.ts", "item: |T"), ("box.ts", "Box<|T"));
+        assert_eq!(code.wired(("box.ts", "item: |T")), [""; 0]);
+        code.answer(("box.ts", "new |Box"), ("box.ts", "class |Box"));
+        assert_eq!(code.wired(("box.ts", "new |Box")), ["box.ts Box#"]);
+        // The server leads to the function here, and not to its name.
+        code.answer(("box.ts", "{ |walk"), ("box.ts", "walk = |() =>"));
+        assert_eq!(code.wired(("box.ts", "{ |walk")), ["box.ts walk()."]);
+
+        // The options of a call belong to it. What comes out of it is another matter.
+        code.answer(("main.ts", "{ |path"), ("box.ts", "{ |path"));
+        assert_eq!(code.wired(("main.ts", "{ |path")), [""; 0]);
+        code.answer(("main.ts", ").|path"), ("box.ts", "{ |path"));
+        assert_eq!(code.wired(("main.ts", ").|path")), ["box.ts open()."]);
     }
 }

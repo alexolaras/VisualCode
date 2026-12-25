@@ -63,19 +63,21 @@ impl Grammar {
         const ECMA: &str = include_str!("../queries/ecma.scm");
         const TYPES: &str = include_str!("../queries/typescript.scm");
         const JSX: &str = include_str!("../queries/jsx.scm");
+        // Comes last, because it takes what the others leave.
+        const READS: &str = include_str!("../queries/ecma-reads.scm");
 
         static RUST: LazyLock<Syntax> = LazyLock::new(|| {
             Syntax::new(tree_sitter_rust::LANGUAGE, &[include_str!("../queries/rust.scm")])
         });
         static TYPESCRIPT: LazyLock<Syntax> = LazyLock::new(|| {
-            Syntax::new(tree_sitter_typescript::LANGUAGE_TYPESCRIPT, &[ECMA, TYPES])
+            Syntax::new(tree_sitter_typescript::LANGUAGE_TYPESCRIPT, &[ECMA, TYPES, READS])
         });
         static TSX: LazyLock<Syntax> = LazyLock::new(|| {
-            Syntax::new(tree_sitter_typescript::LANGUAGE_TSX, &[ECMA, TYPES, JSX])
+            Syntax::new(tree_sitter_typescript::LANGUAGE_TSX, &[ECMA, TYPES, JSX, READS])
         });
         static JAVASCRIPT: LazyLock<Syntax> = LazyLock::new(|| {
             let classes = include_str!("../queries/javascript.scm");
-            Syntax::new(tree_sitter_javascript::LANGUAGE, &[ECMA, classes, JSX])
+            Syntax::new(tree_sitter_javascript::LANGUAGE, &[ECMA, classes, JSX, READS])
         });
         static PYTHON: LazyLock<Syntax> = LazyLock::new(|| {
             Syntax::new(tree_sitter_python::LANGUAGE, &[include_str!("../queries/python.scm")])
@@ -108,6 +110,9 @@ pub(crate) enum Capture {
     Ref(RefKind),
     Ignore,
     Alias,
+    Unused,
+    /// Where a variable or parameter gets its name.
+    Local,
     /// The arguments of a macro call.
     MacroTokens,
 }
@@ -119,6 +124,7 @@ impl Capture {
             "name" => Capture::Name,
             "ignore" => Capture::Ignore,
             "alias" => Capture::Alias,
+            "local" => Capture::Local,
             "macro.tokens" => Capture::MacroTokens,
             "scope.impl" => Capture::ImplScope,
             "impl.trait" => Capture::ImplTrait,
@@ -143,6 +149,7 @@ impl Capture {
             "ref.type" => Capture::Ref(RefKind::TypeUse),
             "ref.implements" => Capture::Ref(RefKind::Implements),
             "ref.extends" => Capture::Ref(RefKind::Extends),
+            "ref.read" => Capture::Ref(RefKind::Read),
             "ref.write" => Capture::Ref(RefKind::Write),
             "ref.macro" => Capture::Ref(RefKind::Macro),
             "ref.decorate" => Capture::Ref(RefKind::Decorate),
@@ -166,7 +173,10 @@ impl Syntax {
         let query = Query::new(&language, &queries.concat())
             .unwrap_or_else(|error| panic!("{:?} query: {error}", language.name()));
         let capture = |name: &&str| {
-            Capture::parse(name).unwrap_or_else(|| panic!("no capture is called @{name}"))
+            // An underscore marks names that only a condition in the query needs.
+            let known =
+                if name.starts_with('_') { Some(Capture::Unused) } else { Capture::parse(name) };
+            known.unwrap_or_else(|| panic!("no capture is called @{name}"))
         };
         let captures = query.capture_names().iter().map(capture).collect();
         Syntax { language, query, captures }
