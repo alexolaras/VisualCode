@@ -2,7 +2,7 @@ import { Application, Container, Graphics } from 'pixi.js';
 import { between, type Camera, overview, pan, pointAt, zoomAt } from './camera';
 import { Letters } from './letters';
 import { BACKGROUND, SELECTION } from './palette';
-import { follow, type Path, pathTo, stepTo } from './path';
+import { follow, type Path, pathTo } from './path';
 import { Materials, ScopeView } from './scope-view';
 import { nameOf, type Tile } from './tile';
 
@@ -115,9 +115,8 @@ export class MapView {
    */
   show(tiles: readonly Tile[]) {
     const before = this.#moved ? this.#scopeInTheMiddle() : undefined;
-    const middle = before && this.#pathTo(before);
-    const { scope: around, block = 0 } = this.#selected ?? {};
-    const selected = around && [...this.#pathTo(around), stepTo(around.tile, block)];
+    const middle = before && this.#pathTo(before.tile.id);
+    const selected = this.#selected && this.#pathTo(idOf(this.#selected));
     this.#selected = undefined;
     for (const scope of this.#scopes.values()) {
       scope.destroy();
@@ -233,8 +232,10 @@ export class MapView {
     step();
   }
 
-  #pathTo({ tile }: ScopeView): Path {
-    return pathTo(tile, (id) => this.#scopes.get(id)?.tile);
+  /** The way to a block, or to the outermost container. */
+  #pathTo(id: number): Path {
+    const place = this.#find(id);
+    return place ? pathTo(place.scope.tile, id, (id) => this.#scopes.get(id)?.tile) : [];
   }
 
   #follow(path: Path): number | undefined {

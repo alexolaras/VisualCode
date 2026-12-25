@@ -29,6 +29,9 @@ export interface Tile {
   text: Uint8Array;
 }
 
+/** The style of blocks that only put others together. The code knows nothing about them. */
+export const GROUP = 8;
+
 const MAGIC = 0x32544c50; // "PLT2"
 const HEADER = 64;
 const NO_PARENT = 0xffffffff;
@@ -71,6 +74,11 @@ export function readTiles(message: ArrayBuffer): Tile[] {
     start += word(4);
   }
   return tiles;
+}
+
+/** How many blocks a scope has that stand for something in the code. */
+export function countBlocks({ styles }: Tile): number {
+  return styles.reduce((count, style) => count + Number(style !== GROUP), 0);
 }
 
 const utf8 = new TextDecoder();

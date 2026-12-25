@@ -45,6 +45,8 @@ pub enum NodeKind {
     Macro,
     /// Everything outside the workspace, one block per package.
     External,
+    /// Some of the blocks in a container that would have too many otherwise.
+    Group,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]

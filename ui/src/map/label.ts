@@ -10,11 +10,12 @@ export interface Label {
 /**
  * Breaks a name into lines so that it can be written as large as possible in a box.
  *
- * Lines only end where one word of the name ends: after punctuation, or before a capital letter.
+ * Lines only end where one word of the name ends: after punctuation or a space, or before a capital
+ * letter.
  */
 export function fitLabel(name: string, width: number, height: number): Label {
-  const words = name.split(/(?<=[/\-_.])|(?<=[\p{Ll}\d])(?=\p{Lu})/u);
-  const longest = Math.max(...words.map((word) => word.length));
+  const words = name.split(/(?<=[/\-_. ])|(?<=[\p{Ll}\d])(?=\p{Lu})/u);
+  const longest = Math.max(...words.map((word) => word.trimEnd().length));
   let best: Label = { lines: [name], size: 0 };
   for (let letters = longest; letters <= name.length; letters++) {
     const lines = wrap(words, letters);
@@ -30,13 +31,14 @@ function wrap(words: readonly string[], letters: number): string[] {
   const lines: string[] = [];
   for (const word of words) {
     const last = lines.at(-1);
-    if (last !== undefined && last.length + word.length <= letters) {
+    if (last !== undefined && (last + word).trimEnd().length <= letters) {
       lines[lines.length - 1] = last + word;
     } else {
       lines.push(word);
     }
   }
-  return lines;
+  // A space at the end of a line would move it away from the middle.
+  return lines.map((line) => line.trimEnd());
 }
 
 /** Where the lines of a label start, if its middle is at `x`, `y`. */

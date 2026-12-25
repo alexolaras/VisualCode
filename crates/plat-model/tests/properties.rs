@@ -13,7 +13,7 @@ fn lang() -> impl Strategy<Value = LangId> {
 fn name() -> impl Strategy<Value = String> {
     prop_oneof![
         3 => "[a-zA-Z_$][a-zA-Z0-9_$-]{0,12}",
-        2 => "[`/#().=!\\[\\]+: a-z]{0,8}",
+        2 => "[`/#().=!~\\[\\]+: a-z]{0,8}",
         1 => any::<String>(),
     ]
 }
@@ -27,6 +27,7 @@ fn descriptor() -> impl Strategy<Value = Descriptor> {
         Just(DescKind::Field),
         Just(DescKind::Value),
         Just(DescKind::Macro),
+        Just(DescKind::Group),
     ];
     (kind, name()).prop_map(|(kind, name)| Descriptor { kind, name: name.into() })
 }

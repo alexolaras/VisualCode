@@ -33,7 +33,8 @@ A name that comes from outside makes no wire, even if the code adds to it, as wi
 
 - A second folder next to a lone `src` makes `src` appear, and its contents get a new container. Their keys stay the
   same, because keys contain every folder.
-- Folders with more than about 60 blocks are hard to read. They need groups, which are not built yet.
+- Folders with more than about 60 blocks are hard to read. They get groups, see
+  [0014](0014-groups-for-containers-with-many-blocks.md).
 - A constant that is only read makes no wire, except through its import.
 - Before the language server has answered, there are no wires and the blocks lie in rows. The first real layout then
   moves them. That happens once, as soon as positions are saved.

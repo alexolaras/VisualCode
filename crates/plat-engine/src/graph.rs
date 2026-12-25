@@ -57,6 +57,14 @@ struct Tree<T> {
     items: Vec<T>,
 }
 
+/// Blocks of one container that get another block around them.
+#[derive(Debug)]
+pub(crate) struct Group {
+    pub key: SymbolKey,
+    pub name: Name,
+    pub members: Vec<NodeId>,
+}
+
 /// What came last under each key, as a declaration, its block, and the number in its key.
 type Latest<'a> = HashMap<SymbolKey, (&'a Decl, NodeId, u16)>;
 
@@ -98,6 +106,41 @@ impl Graph {
         graph
     }
 
+    /// The same blocks with groups in some of the containers, and the new ids of all blocks that
+    /// there were. The groups of a container come right after it.
+    pub(crate) fn grouped(self, groups: &BTreeMap<NodeId, Vec<Group>>) -> (Graph, Vec<NodeId>) {
+        let mut moved = Vec::with_capacity(self.nodes.len());
+        let mut group_of: HashMap<NodeId, NodeId> = HashMap::new();
+        let mut next = 0;
+        for id in self.ids() {
+            moved.push(NodeId(next));
+            next += 1;
+            for group in groups.get(&id).into_iter().flatten() {
+                group_of.extend(group.members.iter().map(|&member| (member, NodeId(next))));
+                next += 1;
+            }
+        }
+
+        let mut graph = Graph { nodes: Vec::new(), children: Vec::new(), files: HashMap::new() };
+        let lines: Vec<u32> = self.nodes.iter().map(|node| node.lines).collect();
+        for (old, Node { key, parent, kind, name, .. }) in self.ids().zip(self.nodes) {
+            let around = parent.map(|parent| moved[parent.index()]);
+            let id = graph.add(group_of.get(&old).copied().or(around), kind, name, key);
+            graph.nodes[id.index()].lines = lines[old.index()];
+            for Group { key, name, members } in groups.get(&old).into_iter().flatten() {
+                let group = graph.add(Some(id), NodeKind::Group, name.clone(), key.clone());
+                let lines = members.iter().map(|member| lines[member.index()]);
+                graph.nodes[group.index()].lines = lines.sum();
+            }
+        }
+        let renew = |id: Option<NodeId>| id.map(|id| moved[id.index()]);
+        for (file, FileNodes { file: id, decls }) in self.files {
+            let decls = decls.into_iter().map(renew).collect();
+            graph.files.insert(file, FileNodes { file: renew(id), decls });
+        }
+        (graph, moved)
+    }
+
     /// Blocks that are nothing but nested, given the container of each one after the first.
     #[cfg(test)]
     pub(crate) fn with_parents(parents: impl Iterator<Item = usize>) -> Graph {
@@ -113,6 +156,15 @@ impl Graph {
 
     pub fn node(&self, id: NodeId) -> &Node {
         &self.nodes[id.index()]
+    }
+
+    /// The block around another one in the code. Groups are only on the map.
+    pub fn container(&self, id: NodeId) -> Option<NodeId> {
+        let parent = self.node(id).parent?;
+        match self.node(parent).kind {
+            NodeKind::Group => self.node(parent).parent,
+            _ => Some(parent),
+        }
     }
 
     /// The contents of a block, in the order in which a list would show them.

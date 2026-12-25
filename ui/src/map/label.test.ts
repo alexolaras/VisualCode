@@ -6,6 +6,8 @@ test('breaks names between words, and only if that makes them larger', () => {
   expect(fitLabel('packages/math', 100, 60).lines).toEqual(['packages/', 'math']);
   expect(fitLabel('getElementBounds', 60, 100).lines).toEqual(['get', 'Element', 'Bounds']);
   expect(fitLabel('App.tsx', 400, 40).lines).toEqual(['App.tsx']);
+  expect(fitLabel('get… methods', 100, 100).lines).toEqual(['get…', 'methods']);
+  expect(fitLabel('A–F fields and properties', 100, 60).lines).toEqual(['A–F fields', 'and', 'properties']);
   expect(fitLabel('', 100, 100).lines).toEqual(['']);
 });
 

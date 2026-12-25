@@ -4,6 +4,7 @@ use std::sync::Arc;
 use plat_model::{H128, LangId, NodeId, Tile};
 use plat_store::Saved;
 
+use crate::groups::{self, is_outgrown};
 use crate::scene::untidy;
 use crate::setup::setup;
 use crate::{
@@ -16,6 +17,7 @@ use crate::{
 /// A map never changes. Whatever adds to it makes a new one, so the old one can still be shown.
 pub struct Map {
     code: Arc<Code>,
+    graph: Arc<Graph>,
     links: Arc<Links>,
     places: Places,
     tiles: Vec<Tile>,
@@ -24,7 +26,6 @@ pub struct Map {
 /// What does not change as long as nobody reads the folder again.
 struct Code {
     folder: Folder,
-    graph: Graph,
     servers: Vec<LanguageServer>,
     /// What each server would find now. See [`setup`].
     setups: BTreeMap<LangId, H128>,
@@ -33,22 +34,22 @@ struct Code {
 impl Map {
     /// `servers` are those for the languages in the folder. None of them is started yet.
     pub fn new(folder: Folder, servers: Vec<LanguageServer>, saved: &Saved) -> Map {
-        let graph = Graph::new(&folder);
-        let keys: HashMap<String, NodeId> =
-            graph.ids().map(|id| (graph.node(id).key.to_string(), id)).collect();
-        let nodes: Vec<Option<NodeId>> =
-            saved.blocks.iter().map(|block| keys.get(&block.key).copied()).collect();
-        let links = Links::recall(saved, &folder, &nodes);
-        let places = Places::recall(saved, &graph, &nodes);
         let setups = servers.iter().map(|server| (server.lang, setup(&folder, server))).collect();
-        Map::draw(Arc::new(Code { folder, graph, servers, setups }), Arc::new(links), places)
+        Map::recall(Arc::new(Code { folder, servers, setups }), saved, &Links::default())
     }
 
-    fn draw(code: Arc<Code>, links: Arc<Links>, places: Places) -> Map {
-        let Code { folder, graph, .. } = &*code;
-        let wires = wires(graph, &references(folder, graph, &links));
-        let tiles = scene(graph, &wires, &places);
-        Map { tiles, code, links, places }
+    /// `before` has what is not saved about earlier searches.
+    fn recall(code: Arc<Code>, saved: &Saved, before: &Links) -> Map {
+        let (graph, nodes) = groups::recall(Graph::new(&code.folder), saved);
+        let links = Links::recall(saved, &code.folder, &nodes).with_failures_of(before);
+        let places = Places::recall(saved, &graph, &nodes);
+        Map::draw(code, Arc::new(graph), Arc::new(links), places)
+    }
+
+    fn draw(code: Arc<Code>, graph: Arc<Graph>, links: Arc<Links>, places: Places) -> Map {
+        let wires = wires(&graph, &references(&code.folder, &graph, &links));
+        let tiles = scene(&graph, &wires, &places);
+        Map { tiles, code, graph, links, places }
     }
 
     pub fn folder(&self) -> &Folder {
@@ -93,16 +94,16 @@ impl Map {
 
     /// The same map with what a search has found.
     pub fn with_answers(&self, answers: &Answers) -> Map {
-        let Code { folder, graph, setups, .. } = &*self.code;
-        let links = self.links.renewed(folder, graph, answers, setups);
-        Map::draw(self.code.clone(), Arc::new(links), self.places.clone()).settled()
+        let Code { folder, setups, .. } = &*self.code;
+        let links = Arc::new(self.links.renewed(folder, &self.graph, answers, setups));
+        Map::draw(self.code.clone(), self.graph.clone(), links, self.places.clone()).settled()
     }
 
     /// Blocks stay where they are from now on. Without its wires, nobody knows a good place for a
     /// new block, so those have to wait until their language has been searched.
     fn settled(mut self) -> Map {
         let complete = HashMap::from(LangId::ALL.map(|lang| (lang, self.is_complete(lang))));
-        let is_final = |id| complete[&self.code.graph.node(id).key.lang];
+        let is_final = |id| complete[&self.graph.node(id).key.lang];
         self.places = self.places.renewed(&self.tiles, is_final);
         self
     }
@@ -110,20 +111,27 @@ impl Map {
     /// The containers that have become hard to read, because blocks kept their places while the
     /// code changed.
     pub fn untidy(&self) -> Vec<NodeId> {
-        untidy(&self.tiles)
+        let mut untidy = untidy(&self.tiles);
+        untidy.extend(self.graph.ids().filter(|&id| is_outgrown(&self.graph, id)));
+        untidy.sort_unstable();
+        untidy.dedup();
+        untidy
     }
 
-    /// The same map with the contents of these containers laid out anew.
+    /// The same map with the contents of these containers laid out anew, and with new groups in
+    /// those that need them.
     pub fn tidied(&self, containers: &[NodeId]) -> Map {
-        let contents = containers.iter().flat_map(|&id| self.code.graph.children(id));
-        let places = self.places.without(contents);
-        Map::draw(self.code.clone(), self.links.clone(), places).settled()
+        let mut saved = self.saved();
+        for &container in containers {
+            groups::forget(&mut saved, &self.graph, container);
+        }
+        Map::recall(self.code.clone(), &saved, &self.links).settled()
     }
 
     /// What [`Map::new`] needs to show the same map again.
     pub fn saved(&self) -> Saved {
         let (files, searches) = self.links.saved(&self.code.folder);
-        Saved { blocks: self.places.saved(&self.code.graph), files, searches }
+        Saved { blocks: self.places.saved(&self.graph), files, searches }
     }
 }
 
@@ -132,6 +140,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    use plat_lsp::RelPath;
+    use plat_model::NodeKind;
     use plat_store::Store;
 
     use super::*;
@@ -197,14 +207,14 @@ mod tests {
     /// Where each block is in its container, by its key.
     fn positions(map: &Map) -> BTreeMap<String, (i32, i32)> {
         let blocks = map.tiles.iter().flat_map(|tile| &tile.blocks);
-        let key = |id| map.code.graph.node(id).key.to_string();
+        let key = |id| map.graph.node(id).key.to_string();
         blocks.map(|block| (key(block.id), (block.x, block.y))).collect()
     }
 
     /// Everything about the wires that does not depend on where the blocks are.
     fn wires(map: &Map) -> Vec<(String, String, u32)> {
         let name = |tile: &Tile, block: u32| {
-            map.code.graph.node(tile.blocks[block as usize].id).key.to_string()
+            map.graph.node(tile.blocks[block as usize].id).key.to_string()
         };
         let ends = |tile: &Tile| -> Vec<_> {
             let wires = tile.wires.iter();
@@ -344,6 +354,9 @@ mod tests {
         let failed = fail(&worked);
         assert!(failed.health().warnings[0].starts_with("The wires for C# may be out of date"));
         assert_eq!(failed.tiles, worked.tiles);
+        let tidied = failed.tidied(&[NodeId::WORKSPACE]);
+        assert_eq!(tidied.health(), failed.health());
+        assert_eq!(wires(&tidied), wires(&failed));
     }
 
     #[test]
@@ -427,5 +440,140 @@ mod tests {
         assert_eq!(wires(&tidied), wires(&crossed));
         project.store().save(&tidied.saved()).unwrap();
         assert_eq!(project.open().tiles, tidied.tiles);
+    }
+
+    /// `getA` to `getZ` for `get`, and so on. Each function calls the one for the next verb.
+    fn alphabets(verbs: &[&str]) -> String {
+        let mut text = String::new();
+        for (index, verb) in verbs.iter().enumerate() {
+            for letter in 'A'..='Z' {
+                let call = verbs.get(index + 1).map(|next| format!("{next}{letter}();"));
+                let call = call.unwrap_or_default();
+                text.push_str(&format!("function {verb}{letter}() {{ {call} }}\n"));
+            }
+        }
+        text
+    }
+
+    /// The names of the groups on a map, and how many blocks each of them has.
+    fn groups(map: &Map) -> Vec<(&str, usize)> {
+        let nodes = map.graph.ids().map(|id| (id, map.graph.node(id)));
+        let groups = nodes.filter(|(_, node)| node.kind == NodeKind::Group);
+        groups.map(|(id, node)| (node.name.as_str(), map.graph.children(id).len())).collect()
+    }
+
+    #[test]
+    fn many_blocks_get_groups_that_stay_the_same() {
+        let text = alphabets(&["draw", "get", "set"]);
+        let project = Project::new("groups", TS, &[("all.ts", &text)]);
+        let first = project.search(&project.open());
+        let all = [("draw… functions", 26), ("get… functions", 26), ("set… functions", 26)];
+        assert_eq!(groups(&first), all);
+        assert_eq!(groups(&project.map(&Saved::default())), all, "with or without wires");
+        let calls: Vec<u32> = wires(&first).into_iter().map(|(.., count)| count).collect();
+        assert_eq!(calls, [26, 26], "one wire from each group to the next");
+        assert_eq!(first.untidy(), []);
+        assert_eq!(project.open().tiles, first.tiles);
+
+        // New blocks join a group if they fit in one.
+        let before = positions(&first);
+        project.write("all.ts", &format!("{text}function getMore() {{}}\nfunction clear() {{}}"));
+        let more = project.search(&project.open());
+        assert_eq!(groups(&more), [all[0], ("get… functions", 27), all[2]]);
+        let after = positions(&more);
+        assert_eq!(after.len(), before.len() + 2);
+        assert!(before.iter().all(|(key, at)| after.get(key) == Some(at)));
+
+        // Now that all calls lead the other way, a new layout would turn everything around.
+        let text = alphabets(&["set", "get", "draw"]);
+        project.write("all.ts", &text);
+        let turned = project.search(&project.open());
+        assert_eq!(positions(&turned), before);
+        assert_ne!(positions(&turned.tidied(&all_containers(&turned))), before);
+        // A group that is empty for a while comes back to where it was.
+        project.write("all.ts", &alphabets(&["set", "draw"]));
+        assert_eq!(groups(&project.search(&project.open())), [all[0], all[2]]);
+        project.write("all.ts", &text);
+        let back = project.search(&project.open());
+        assert_eq!(groups(&back), all);
+        assert_eq!(positions(&back), before);
+    }
+
+    fn all_containers(map: &Map) -> Vec<NodeId> {
+        map.tiles.iter().map(|tile| tile.id).collect()
+    }
+
+    #[test]
+    fn a_container_that_grows_or_shrinks_gets_other_groups_only_on_request() {
+        let project = Project::new("outgrown", TS, &[("all.ts", &alphabets(&["get", "set"]))]);
+        let before = positions(&project.search(&project.open()));
+        project.write("all.ts", &alphabets(&["get", "set", "draw"]));
+        let grown = project.search(&project.open());
+        assert_eq!(groups(&grown), []);
+        let after = positions(&grown);
+        assert!(before.iter().all(|(key, at)| after.get(key) == Some(at)));
+
+        let tidy = |map: &Map| {
+            let file = map.graph.block(&RelPath::new("all.ts"), None).unwrap();
+            assert_eq!(map.untidy(), [file]);
+            let tidied = map.tidied(&map.untidy());
+            assert_eq!(tidied.untidy(), []);
+            assert_eq!(tidied.health(), map.health());
+            assert_eq!(tidied.outdated(), []);
+            project.store().save(&tidied.saved()).unwrap();
+            assert_eq!(project.open().tiles, tidied.tiles);
+            tidied
+        };
+        assert_eq!(groups(&tidy(&grown)).len(), 3);
+
+        project.write("all.ts", &alphabets(&["get"]));
+        let shrunk = project.search(&project.open());
+        assert_eq!(groups(&shrunk), [("get… functions", 26)]);
+        assert_eq!(groups(&tidy(&shrunk)), []);
+        // The groups from before are not remembered.
+        project.write("all.ts", &alphabets(&["get", "set", "draw"]));
+        assert_eq!(groups(&project.search(&project.open())), []);
+    }
+
+    /// As in [`files_stay_where_they_are_when_their_folder_appears`].
+    #[test]
+    fn groups_stay_the_same_when_a_folder_appears_around_them() {
+        let project = Project::new("groups-folder", TS, &[SHOP[0]]);
+        // Three files for each letter. One half of the alphabet calls the other.
+        let write = |from: char, to: char| {
+            for (from, to) in (from..).zip(to..).take(13) {
+                for more in ['a', 'b', 'c'] {
+                    let text = format!("function {from}{more}() {{ {to}{more}(); }}");
+                    project.write(&format!("src/{from}{more}.ts"), &text);
+                    project.write(
+                        &format!("src/{to}{more}.ts"),
+                        &format!("function {to}{more}() {{}}"),
+                    );
+                }
+            }
+            project.search(&project.open())
+        };
+        write('a', 'n');
+        let first = write('n', 'a');
+        assert_eq!(groups(&first), [("A–M files", 39), ("N–Z files", 39)]);
+        assert_ne!(positions(&first.tidied(&all_containers(&first))), positions(&first));
+        let contents = |map: &Map, id| {
+            let tile = map.tiles.iter().find(|tile| tile.id == id).unwrap();
+            let block = |block: &plat_model::TileBlock| (block.name.clone(), block.x, block.y);
+            tile.blocks.iter().map(block).collect::<Vec<_>>()
+        };
+        let group = |map: &Map| {
+            let mut ids = map.graph.ids();
+            ids.find(|&id| map.graph.node(id).kind == NodeKind::Group).unwrap()
+        };
+
+        project.write("scripts/build.ts", "");
+        let changed = project.search(&project.open());
+        assert_eq!(groups(&changed), groups(&first));
+        let [before, after] = [&first, &changed].map(|map| {
+            let group = group(map);
+            (contents(map, group), contents(map, map.graph.container(NodeId(group.0 + 2)).unwrap()))
+        });
+        assert_eq!(before, after);
     }
 }

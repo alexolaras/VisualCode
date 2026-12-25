@@ -15,6 +15,7 @@ pub enum BlockStyle {
     Callable,
     Field,
     Value,
+    Group,
 }
 
 impl BlockStyle {
@@ -27,6 +28,7 @@ impl BlockStyle {
             NodeKind::Callable(_) | NodeKind::Macro => BlockStyle::Callable,
             NodeKind::Field => BlockStyle::Field,
             NodeKind::Value => BlockStyle::Value,
+            NodeKind::Group => BlockStyle::Group,
         }
     }
 }

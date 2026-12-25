@@ -74,6 +74,9 @@ pub enum DescKind {
     Field,
     Value,
     Macro,
+    /// Some of the blocks in the preceding container, put together for the map. The keys of those
+    /// blocks do not mention it, because the code knows nothing about it.
+    Group,
 }
 
 impl fmt::Display for SymbolKey {
@@ -106,6 +109,7 @@ impl fmt::Display for Descriptor {
             DescKind::Field => ".",
             DescKind::Value => "=",
             DescKind::Macro => "!",
+            DescKind::Group => "~",
             DescKind::ImplOf => unreachable!("handled above"),
         })
     }
@@ -226,6 +230,7 @@ impl<'a> Parser<'a> {
             (".", DescKind::Field),
             ("=", DescKind::Value),
             ("!", DescKind::Macro),
+            ("~", DescKind::Group),
         ]
         .into_iter()
         .find_map(|(suffix, kind)| self.eat(suffix).then_some(kind))

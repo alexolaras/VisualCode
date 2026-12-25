@@ -2,6 +2,7 @@ import type { FrameReport } from './generated/FrameReport';
 import type { ViewReport } from './generated/ViewReport';
 import { type Camera, overview } from './map/camera';
 import type { MapView } from './map/map-view';
+import { countBlocks } from './map/tile';
 
 const SECONDS = 4;
 
@@ -47,7 +48,7 @@ export async function checkFrames(view: MapView, blocksMs: number, wiresMs: numb
   const sum = (count: (scope: (typeof scopes)[number]) => number) =>
     scopes.reduce((n, scope) => n + count(scope), 0);
   return {
-    blocks: sum((scope) => scope.tile.styles.length),
+    blocks: sum((scope) => countBlocks(scope.tile)),
     wires: sum((scope) => scope.tile.wires.length / 3),
     blocksMs,
     wiresMs,

@@ -1,53 +1,54 @@
-import { nameOf, type Tile } from './tile';
+import { GROUP, nameOf, type Tile } from './tile';
 
-/** One of the blocks in a scope: its name, and how many with the same name come before it. */
+/** One of the blocks in a container: its name, and how many with the same name come before it. */
 interface Step {
   name: string;
   before: number;
 }
 
 /**
- * The way from the outermost scope to a block. Unlike an id, it still leads there after the folder was
- * read again.
+ * The way from the outermost container to a block. Unlike an id, it still leads there after the folder
+ * was read again.
+ *
+ * It does not say which group a block is in. The same code can get other groups.
  */
 export type Path = readonly Step[];
 
 type TileOf = (id: number) => Tile | undefined;
 
-export function stepTo(tile: Tile, block: number): Step {
-  const name = nameOf(tile, block);
-  let before = 0;
-  for (let other = 0; other < block; other++) {
-    before += Number(nameOf(tile, other) === name);
-  }
-  return { name, before };
+interface Block {
+  id: number;
+  name: string;
 }
 
-/** The way to the container that a scope belongs to. */
-export function pathTo(scope: Tile, tileOf: TileOf): Path {
-  const path: Step[] = [];
-  for (let tile = scope; tile.parent !== undefined; ) {
-    const around = tileOf(tile.parent);
-    if (!around) {
-      break;
-    }
-    path.unshift(stepTo(around, around.ids.indexOf(tile.id)));
-    tile = around;
+/** The blocks in a container, its groups, and the blocks in those, in the order of the code. */
+function contentsOf(container: Tile | undefined, tileOf: TileOf): Block[] {
+  const contents = [...(container?.ids ?? [])].flatMap((id, block) => {
+    const entry = { id, name: nameOf(container as Tile, block) };
+    return container?.styles[block] === GROUP ? [entry, ...contentsOf(tileOf(id), tileOf)] : entry;
+  });
+  return contents.sort((a, b) => a.id - b.id);
+}
+
+/** The way to a block in a scope. */
+export function pathTo(scope: Tile, id: number, tileOf: TileOf): Path {
+  const around = scope.parent === undefined ? undefined : tileOf(scope.parent);
+  if (around?.styles[around.ids.indexOf(scope.id)] === GROUP) {
+    return pathTo(around, id, tileOf);
   }
-  return path;
+  const contents = contentsOf(scope, tileOf);
+  const at = contents.findIndex((block) => block.id === id);
+  const { name } = contents[at];
+  const before = contents.slice(0, at).filter((block) => block.name === name).length;
+  return [...(around ? pathTo(around, scope.id, tileOf) : []), { name, before }];
 }
 
 /** The id of the block at the end of a path, or of the outermost container if the path is empty. */
 export function follow(path: Path, root: Tile, tileOf: TileOf): number | undefined {
-  let id = root.id;
+  let id: number | undefined = root.id;
   for (const { name, before } of path) {
-    const tile = tileOf(id);
-    let left = before;
-    const next = tile?.ids.find((_, block) => nameOf(tile, block) === name && left-- === 0);
-    if (next === undefined) {
-      return undefined;
-    }
-    id = next;
+    const contents: Block[] = id === undefined ? [] : contentsOf(tileOf(id), tileOf);
+    id = contents.filter((block) => block.name === name)[before]?.id;
   }
   return id;
 }

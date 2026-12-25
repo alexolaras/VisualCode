@@ -99,6 +99,11 @@ impl Links {
         links
     }
 
+    /// The same with the failures of other links, which are not saved.
+    pub(crate) fn with_failures_of(self, other: &Links) -> Links {
+        Links { failures: other.failures.clone(), ..self }
+    }
+
     /// Whether a new search in a language could only repeat what is known.
     pub(crate) fn is_complete(&self, folder: &Folder, lang: LangId, setup: H128) -> bool {
         self.searches.get(&lang).is_some_and(|search| search.setup == Some(setup))
@@ -199,13 +204,13 @@ impl FileLinks {
 ///
 /// Only in TypeScript. In C#, the other parts of a type are the same type.
 fn can_add(graph: &Graph, id: NodeId) -> bool {
-    let Node { key, kind, parent, .. } = graph.node(id);
-    let is_inside_file = |parent| graph.node(parent).kind == NodeKind::Module;
+    let Node { key, kind, .. } = graph.node(id);
+    let is_inside_file = |container| graph.node(container).kind == NodeKind::Module;
     key.lang == LangId::TypeScript
         && match kind {
             NodeKind::Type(TypeFlavor::Interface) => true,
             // A namespace, as opposed to a file.
-            NodeKind::Module => parent.is_some_and(is_inside_file),
+            NodeKind::Module => graph.container(id).is_some_and(is_inside_file),
             _ => false,
         }
 }

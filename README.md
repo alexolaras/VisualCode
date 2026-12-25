@@ -5,7 +5,8 @@ Every wire on the map comes from a compiler's own understanding of the code, not
 
 **Status: early development.** The window opens a folder with C#, TypeScript, JavaScript or Vue code, or a mix of them,
 and draws its map, with wires. When you open the folder again, the map is there at once, and every block is where it
-was. There is no text search, and folders with very many files are hard to read.
+was. Large classes and folders are divided into groups, such as `get… methods` or `A–F files`. There is no text search
+yet.
 
 ## What works today
 

@@ -52,8 +52,8 @@ work at the same time. If one of them fails, the map still has the wires of the 
   ignores, as Unity writes them.
 - Requests from a web page to a C# server make no wires. No compiler knows about them.
 - Razor files are still not read. The map says how many there are.
-- A namespace with more than about 60 types is as hard to read as such a folder. The folders in it could become its
-  groups.
+- A namespace with more than about 60 types is as hard to read as such a folder. It gets the same groups, see
+  [0014](0014-groups-for-containers-with-many-blocks.md).
 
 ## Not chosen
 

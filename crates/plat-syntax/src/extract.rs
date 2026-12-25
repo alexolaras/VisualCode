@@ -120,7 +120,8 @@ impl FileFacts {
             | NodeKind::Package
             | NodeKind::Folder
             | NodeKind::Module
-            | NodeKind::External => DescKind::Module,
+            | NodeKind::External
+            | NodeKind::Group => DescKind::Module,
         };
         let name = match decl.arity {
             0 => decl.name.clone(),

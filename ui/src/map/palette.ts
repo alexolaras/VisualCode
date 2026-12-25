@@ -13,6 +13,7 @@ const BLOCKS: readonly Color[] = [
   [35, 66, 92, 255], // function
   [45, 49, 66, 255], // field
   [38, 72, 70, 255], // constant or variable
+  [42, 52, 74, 255], // group
 ];
 
 /** Wires at rest. There are many, so they stay in the background. */

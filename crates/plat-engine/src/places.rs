@@ -50,19 +50,13 @@ impl Places {
                     }
                     Some(node.0)
                 }
-                (None, Some(_)) => {
-                    let day = block.gone.unwrap_or(today());
-                    let is_kept = today().saturating_sub(day) <= KEPT;
-                    is_kept.then(|| {
-                        places.gone.push(SavedBlock {
-                            container,
-                            gone: Some(day),
-                            ..block.clone()
-                        });
-                        (blocks + places.gone.len() - 1) as u32
-                    })
+                // Of one that never had a place, there is nothing to remember.
+                (None, Some(_)) if is_kept(block) && block.place.is_some() => {
+                    let gone = block.gone.or(Some(today()));
+                    places.gone.push(SavedBlock { container, gone, ..block.clone() });
+                    Some((blocks + places.gone.len() - 1) as u32)
                 }
-                (None, None) => None,
+                (None, _) => None,
             };
             numbers.push(number);
         }
@@ -112,15 +106,6 @@ impl Places {
         places
     }
 
-    /// Forgets where these blocks are.
-    pub(crate) fn without<'a>(&self, blocks: impl Iterator<Item = &'a NodeId>) -> Places {
-        let mut places = self.clone();
-        for id in blocks {
-            places.known.remove(id);
-        }
-        places
-    }
-
     /// For the store: all blocks in the order of the graph, followed by those that are gone.
     pub(crate) fn saved(&self, graph: &Graph) -> Vec<SavedBlock> {
         let block = |id| {
@@ -136,6 +121,11 @@ impl Places {
         };
         graph.ids().map(block).chain(self.gone.iter().cloned()).collect()
     }
+}
+
+/// Whether a block is still there, or has been until lately.
+pub(crate) fn is_kept(block: &SavedBlock) -> bool {
+    block.gone.is_none_or(|day| today().saturating_sub(day) <= KEPT)
 }
 
 /// Counted from the start of 1970.

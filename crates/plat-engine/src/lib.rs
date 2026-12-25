@@ -14,6 +14,7 @@
 
 mod folder;
 mod graph;
+mod groups;
 mod health;
 mod links;
 mod map;
