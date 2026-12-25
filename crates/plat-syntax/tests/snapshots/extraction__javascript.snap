@@ -1,0 +1,41 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"javascript.js\")"
+---
+clean parse: true
+
+declarations
+    3-15  Type(Class)          Store#
+    7-7   Field                Store#items.
+    8-8   Callable(Method)     Store#add().
+    9-11  Callable(Method)     Store#create().
+   12-14  Callable(Method)     Store#entries().
+   17-17  Type(Class)          Child#
+   20-22  Callable(Function)   legacy().
+   23-23  Callable(Function)   stream().
+   24-24  Value                view=
+
+references
+  1:10   Import       base                 in (file)
+  6:28   Read         base                 in Store#
+  6:33   Extends      Emitter              in Store#
+  7:3    Override     items                in Store#items.
+  8:3    Override     add                  in Store#add().
+  8:24   Read         items                in Store#add().
+  8:30   Call         push                 in Store#add().
+  9:10   Override     create               in Store#create().
+  10:16  Instantiate  Store                in Store#create().
+  12:4   Override     entries              in Store#entries().
+  13:17  Read         items                in Store#entries().
+  17:21  Extends      Store                in Child#
+  19:1   Read         module               in (file)
+  19:8   Read         exports              in (file)
+  19:16  Write        run                  in (file)
+  21:10  Call         helper               in legacy().
+  24:22  Render       Store                in view=
+  24:28  Write        items                in view=
+  26:1   Call         require              in (file)
+  26:10  Import       ./setup              in (file)
+  27:9   Read         old                  in (file)
+  27:17  Call         require              in (file)
+  27:26  Import       ./old                in (file)

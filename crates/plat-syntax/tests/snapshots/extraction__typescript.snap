@@ -1,0 +1,150 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"typescript.ts\")"
+---
+clean parse: true
+
+declarations
+    6-12  Type(Interface)      LoaderOptions#
+    8-8   Field                LoaderOptions#root.
+    9-9   Field                LoaderOptions#quoted-name.
+   10-10  Callable(Method)     LoaderOptions#onLoad().
+   11-11  Field                LoaderOptions#nested.
+   14-14  Type(Alias)          Result#
+   15-15  Type(Alias)          Shape#
+   15-15  Field                Shape#kind.
+   15-15  Field                Shape#size.
+   17-20  Type(Enum)           Mode#
+   18-18  Field                Mode#Fast.
+   19-19  Field                Mode#Safe.
+   22-22  Callable(Function)   ambient().
+   23-25  Module               `virtual:env`/
+   26-28  Module               Util/
+   27-27  Callable(Function)   Util/deep().
+   30-30  Callable(Function)   overload().
+   31-31  Callable(Function)   overload().
+   32-35  Callable(Function)   overload().
+   33-33  Callable(Function)   overload().local().
+   37-60  Type(Class)          Loader#
+   38-38  Field                Loader#`#count`.
+   39-39  Field                Loader#cache.
+   40-40  Callable(Method)     Loader#handler().
+   42-46  Callable(Method)     Loader#constructor().
+   48-53  Callable(Method)     Loader#load().
+   55-55  Callable(Method)     Loader#size().
+   56-58  Callable(Method)     Loader#`[Symbol.toStringTag]`().
+   59-59  Callable(Method)     Loader#`#secret`().
+   62-62  Callable(Function)   createLoader().
+   63-72  Value                actionSave=
+   65-68  Callable(Function)   actionSave=perform().
+   69-71  Callable(Function)   actionSave=keyTest().
+   74-74  Value                c=
+   75-75  Value                counter=
+   76-76  Type(Class)          default#
+   82-82  Callable(Function)   lazy().
+   85-85  Value                limits=
+   87-93  Callable(Function)   drain().
+
+references
+  1:8    Import       fs                   in (file)
+  1:14   Import       readFile             in (file)
+  1:37   Import       Stats                in (file)
+  2:13   Import       path                 in (file)
+  3:10   Import       helper               in (file)
+  4:16   Import       ./all                in (file)
+  7:40   Extends      Base                 in LoaderOptions#
+  7:46   TypeUse      ns                   in LoaderOptions#
+  7:49   Extends      Other                in LoaderOptions#
+  8:3    Override     root                 in LoaderOptions#root.
+  9:3    Override     "quoted-name"        in LoaderOptions#quoted-name.
+  10:3   Override     onLoad               in LoaderOptions#onLoad().
+  11:12  Override     nested               in LoaderOptions#nested.
+  14:44  TypeUse      T                    in Result#
+  14:70  TypeUse      Error                in Result#
+  15:16  Override     kind                 in Shape#kind.
+  15:32  Override     size                 in Shape#size.
+  34:3   Call         local                in overload().
+  37:40  TypeUse      Shape                in Loader#
+  37:55  Extends      EventEmitter         in Loader#
+  37:79  Implements   Disposable           in Loader#
+  37:91  TypeUse      ns                   in Loader#
+  37:94  Implements   Closer               in Loader#
+  37:101 TypeUse      T                    in Loader#
+  38:10  Override     #count               in Loader#`#count`.
+  39:11  Override     cache                in Loader#cache.
+  39:18  TypeUse      Map                  in Loader#cache.
+  39:30  TypeUse      T                    in Loader#cache.
+  39:39  Instantiate  Map                  in Loader#cache.
+  40:3   Override     handler              in Loader#handler().
+  40:21  TypeUse      Event                in Loader#handler().
+  40:36  Call         emit                 in Loader#handler().
+  40:47  Read         type                 in Loader#handler().
+  42:41  TypeUse      LoaderOptions        in Loader#constructor().
+  44:10  Read         options              in Loader#constructor().
+  44:18  Write        root                 in Loader#constructor().
+  44:25  Read         path                 in Loader#constructor().
+  44:30  Call         join                 in Loader#constructor().
+  44:43  Read         root                 in Loader#constructor().
+  45:5   Read         Loader               in Loader#constructor().
+  45:12  Write        #count               in Loader#constructor().
+  48:4   Decorate     memoize              in Loader#load().
+  49:4   Decorate     log                  in Loader#load().
+  50:9   Override     load                 in Loader#load().
+  50:29  TypeUse      Promise              in Loader#load().
+  50:37  TypeUse      T                    in Loader#load().
+  51:25  Call         read                 in Loader#load().
+  52:12  Call         parse                in Loader#load().
+  52:18  TypeUse      T                    in Loader#load().
+  55:12  Override     size                 in Loader#size().
+  56:7   Override     [Symbol.toStringTag] in Loader#`[Symbol.toStringTag]`().
+  56:8   Read         Symbol               in Loader#`[Symbol.toStringTag]`().
+  56:15  Read         toStringTag          in Loader#`[Symbol.toStringTag]`().
+  59:3   Override     #secret              in Loader#`#secret`().
+  62:39  TypeUse      LoaderOptions        in createLoader().
+  62:61  Instantiate  Concrete             in createLoader().
+  63:27  Call         register             in actionSave=
+  64:3   Write        name                 in actionSave=
+  65:3   Override     perform              in actionSave=perform().
+  66:21  Write        nested               in actionSave=perform().
+  67:18  Call         nested               in actionSave=perform().
+  69:3   Override     keyTest              in actionSave=keyTest().
+  70:18  Read         key                  in actionSave=keyTest().
+  73:9   Read         a                    in (file)
+  73:12  Read         b                    in (file)
+  73:18  Call         createPair           in (file)
+  79:9   Import       ./polyfill           in (file)
+  80:26  Import       ./legacy             in (file)
+  81:26  Import       ./shapes             in (file)
+  82:35  Import       ./lazy               in lazy().
+  85:16  Write        fast                 in limits=
+  85:28  Read         defaults             in limits=
+  86:9   Read         fast                 in (file)
+  86:15  Read         safe                 in (file)
+  86:34  Read         limits               in (file)
+  87:23  TypeUse      Shape                in drain().
+  87:30  TypeUse      size                 in drain().
+  87:42  Read         deep                 in drain().
+  87:48  Read         inner                in drain().
+  87:63  TypeUse      LoaderOptions        in drain().
+  87:78  TypeUse      nested               in drain().
+  88:3   Write        counter              in drain().
+  88:14  Read         limits               in drain().
+  88:22  Read         fast                 in drain().
+  88:36  Read         length               in drain().
+  89:9   Call         forEach              in drain().
+  89:17  Read         overload             in drain().
+  90:3   Call         setTimeout           in drain().
+  90:14  Read         helper               in drain().
+  90:22  Read         slow                 in drain().
+  91:25  TypeUse      limits               in drain().
+  91:32  TypeUse      fast                 in drain().
+  91:39  TypeUse      Mode                 in drain().
+  91:44  TypeUse      Fast                 in drain().
+  91:58  Read         Mode                 in drain().
+  91:63  Read         Safe                 in drain().
+  91:70  Read         fast                 in drain().
+  92:10  Call         createLoader         in drain().
+  92:25  Write        root                 in drain().
+  92:35  Write        deep                 in drain().
+  92:41  Write        options              in drain().
+  92:50  Read         counter              in drain().

@@ -1,0 +1,62 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"python.py\")"
+---
+clean parse: true
+
+declarations
+   13-13  Value                LIMIT=
+   14-14  Value                NAMES=
+   15-15  Type(Alias)          Pairs#
+   18-24  Callable(Function)   helper().
+   21-22  Callable(Function)   helper().inner().
+   27-46  Type(Class)          Service#
+   31-31  Field                Service#name.
+   32-32  Field                Service#retries.
+   33-33  Field                Service#table.
+   35-38  Callable(Method)     Service#__init__().
+   40-42  Callable(Method)     Service#url().
+   44-46  Callable(Method)     Service#fetch().
+
+references
+  4:11   Import       path                 in (file)
+  5:8    Import       numpy                in (file)
+  6:29   Import       Iterable             in (file)
+  6:39   Import       Mapping              in (file)
+  8:5    Import       User                 in (file)
+  9:5    Import       Group                in (file)
+  14:8   TypeUse      list                 in NAMES=
+  14:13  TypeUse      str                  in NAMES=
+  15:14  TypeUse      list                 in Pairs#
+  15:19  TypeUse      tuple                in Pairs#
+  15:25  TypeUse      str                  in Pairs#
+  15:30  TypeUse      int                  in Pairs#
+  18:15  TypeUse      int                  in helper().
+  18:29  TypeUse      bool                 in helper().
+  18:46  TypeUse      str                  in helper().
+  24:12  Call         inner                in helper().
+  24:18  Call         str                  in helper().
+  27:2   Decorate     dataclass            in Service#
+  28:15  Extends      Base                 in Service#
+  28:25  Extends      ABC                  in Service#
+  31:11  TypeUse      str                  in Service#name.
+  32:14  TypeUse      int                  in Service#retries.
+  35:30  TypeUse      Repo                 in Service#__init__().
+  36:9   Call         super                in Service#__init__().
+  36:17  Call         __init__             in Service#__init__().
+  37:14  Write        repo                 in Service#__init__().
+  38:14  Write        count                in Service#__init__().
+  40:6   Decorate     property             in Service#url().
+  41:22  TypeUse      str                  in Service#url().
+  42:24  Call         join                 in Service#url().
+  42:53  Call         url                  in Service#url().
+  44:16  Decorate     cache                in Service#fetch().
+  45:32  TypeUse      Iterable             in Service#fetch().
+  45:41  TypeUse      int                  in Service#fetch().
+  45:50  TypeUse      Map                  in Service#fetch().
+  45:54  TypeUse      str                  in Service#fetch().
+  45:59  TypeUse      User                 in Service#fetch().
+  46:52  Call         many                 in Service#fetch().
+  50:5   Call         Service              in (file)
+  50:13  Call         Repo                 in (file)
+  50:21  Call         fetch                in (file)

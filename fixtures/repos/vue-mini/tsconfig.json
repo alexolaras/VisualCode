@@ -1,0 +1,11 @@
+{
+  // The tests hand Vue's mapper to TypeScript without changing this file.
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "types": []
+  },
+  "include": ["src"]
+}

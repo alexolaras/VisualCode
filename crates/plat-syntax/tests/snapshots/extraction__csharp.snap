@@ -1,0 +1,235 @@
+---
+source: crates/plat-syntax/tests/extraction.rs
+expression: "describe(\"csharp.cs\")"
+---
+clean parse: true
+
+declarations
+    7-131 Module               Shop/Core/Orders/
+    9-70  Type(Class)          Shop/Core/Orders/Order# (partial)
+   15-15  Field                Shop/Core/Orders/Order#_lines.
+   16-16  Field                Shop/Core/Orders/Order#Limit.
+   18-18  Field                Shop/Core/Orders/Order#Changed.
+   20-21  Field                Shop/Core/Orders/Order#State.
+   23-23  Field                Shop/Core/Orders/Order#Total.
+   25-29  Field                Shop/Core/Orders/Order#ShipTo.
+   31-31  Callable(Method)     Shop/Core/Orders/Order#Order().
+   33-33  Callable(Method)     Shop/Core/Orders/Order#`~`().
+   36-36  Callable(Method)     Shop/Core/Orders/Order#this().
+   38-54  Callable(Method)     Shop/Core/Orders/Order#PayAsync().
+   53-53  Callable(Function)   Shop/Core/Orders/Order#PayAsync().Next().
+   57-65  Callable(Method)     Shop/Core/Orders/Order#Reprice().
+   67-67  Callable(Method)     Shop/Core/Orders/Order#`+`().
+   69-69  Callable(Method)     Shop/Core/Orders/Order#implicit().
+   72-76  Type(Class)          Shop/Core/Orders/OrderLine#
+   72-72  Field                Shop/Core/Orders/OrderLine#Sku.
+   72-72  Field                Shop/Core/Orders/OrderLine#Count.
+   74-74  Field                Shop/Core/Orders/OrderLine#Price.
+   75-75  Field                Shop/Core/Orders/OrderLine#Total.
+   78-78  Type(Struct)         Shop/Core/Orders/Address#
+   78-78  Field                Shop/Core/Orders/Address#City.
+   80-84  Type(Enum)           Shop/Core/Orders/OrderState#
+   82-82  Field                Shop/Core/Orders/OrderState#Open.
+   83-83  Field                Shop/Core/Orders/OrderState#Paid.
+   86-89  Type(Interface)      Shop/Core/Orders/IPriced#
+   88-88  Callable(Method)     Shop/Core/Orders/IPriced#Reprice().
+   91-95  Type(Class)          Shop/Core/Orders/Result#
+   94-94  Callable(Method)     Shop/Core/Orders/Result#Ok().
+   97-108 Type(Class)          Shop/Core/Orders/`Result<>`#
+   99-99  Field                Shop/Core/Orders/`Result<>`#Value.
+  101-107 Callable(Method)     Shop/Core/Orders/`Result<>`#Describe().
+  110-110 Type(Alias)          Shop/Core/Orders/`Handler<>`#
+  112-122 Type(Class)          Shop/Core/Orders/OrderExtensions#
+  115-115 Callable(Method)     Shop/Core/Orders/OrderExtensions#Dump().
+  120-120 Callable(Method)     Shop/Core/Orders/OrderExtensions#IsPaid().
+  124-131 Type(Class)          Shop/Core/Orders/Order# (partial)
+  126-130 Callable(Method)     Shop/Core/Orders/Order#IsLate().
+
+references
+  2:24   Import       Rounding             in (file)
+  3:32   Import       IPriceRule           in (file)
+  5:12   Decorate     InternalsVisibleTo   in (file)
+  12:2   Decorate     Table                in Shop/Core/Orders/Order#
+  12:19  Decorate     Serializable         in Shop/Core/Orders/Order#
+  13:38  Extends      Entity               in Shop/Core/Orders/Order#
+  13:45  Read         id                   in Shop/Core/Orders/Order#
+  13:50  Implements   IPriced              in Shop/Core/Orders/Order#
+  13:66  Implements   IExport              in Shop/Core/Orders/Order#
+  13:74  TypeUse      Order                in Shop/Core/Orders/Order#
+  15:22  TypeUse      List                 in Shop/Core/Orders/Order#_lines.
+  15:27  TypeUse      OrderLine            in Shop/Core/Orders/Order#_lines.
+  15:38  Override     _lines               in Shop/Core/Orders/Order#_lines.
+  15:47  Instantiate  new                  in Shop/Core/Orders/Order#_lines.
+  16:22  Override     Limit                in Shop/Core/Orders/Order#Limit.
+  18:18  TypeUse      EventHandler         in Shop/Core/Orders/Order#Changed.
+  18:32  Override     Changed              in Shop/Core/Orders/Order#Changed.
+  21:12  TypeUse      OrderState           in Shop/Core/Orders/Order#State.
+  21:23  Override     State                in Shop/Core/Orders/Order#State.
+  21:53  Read         OrderState           in Shop/Core/Orders/Order#State.
+  21:64  Read         Open                 in Shop/Core/Orders/Order#State.
+  23:20  Override     Total                in Shop/Core/Orders/Order#Total.
+  23:29  Read         _lines               in Shop/Core/Orders/Order#Total.
+  23:36  Call         Sum                  in Shop/Core/Orders/Order#Total.
+  23:48  Read         line                 in Shop/Core/Orders/Order#Total.
+  23:53  Read         Total                in Shop/Core/Orders/Order#Total.
+  25:12  TypeUse      Address              in Shop/Core/Orders/Order#ShipTo.
+  25:21  Override     ShipTo               in Shop/Core/Orders/Order#ShipTo.
+  27:16  Read         _shipTo              in Shop/Core/Orders/Order#ShipTo.
+  27:27  Call         Lookup               in Shop/Core/Orders/Order#ShipTo.
+  27:34  Read         Id                   in Shop/Core/Orders/Order#ShipTo.
+  28:15  Write        _shipTo              in Shop/Core/Orders/Order#ShipTo.
+  28:25  Read         value                in Shop/Core/Orders/Order#ShipTo.
+  28:32  Read         Changed              in Shop/Core/Orders/Order#ShipTo.
+  28:41  Call         Invoke               in Shop/Core/Orders/Order#ShipTo.
+  28:54  Read         EventArgs            in Shop/Core/Orders/Order#ShipTo.
+  28:64  Read         Empty                in Shop/Core/Orders/Order#ShipTo.
+  31:12  Override     Order                in Shop/Core/Orders/Order#Order().
+  31:22  Call         this                 in Shop/Core/Orders/Order#Order().
+  33:5   Override     ~                    in Shop/Core/Orders/Order#`~`().
+  33:17  Call         Release              in Shop/Core/Orders/Order#`~`().
+  36:12  TypeUse      OrderLine            in Shop/Core/Orders/Order#this().
+  36:22  Override     this                 in Shop/Core/Orders/Order#this().
+  36:41  Read         _lines               in Shop/Core/Orders/Order#this().
+  36:48  Read         index                in Shop/Core/Orders/Order#this().
+  38:18  TypeUse      Task                 in Shop/Core/Orders/Order#PayAsync().
+  38:23  TypeUse      Result               in Shop/Core/Orders/Order#PayAsync().
+  38:30  TypeUse      Receipt              in Shop/Core/Orders/Order#PayAsync().
+  38:40  Override     PayAsync             in Shop/Core/Orders/Order#PayAsync().
+  38:59  TypeUse      TGateway             in Shop/Core/Orders/Order#PayAsync().
+  38:77  TypeUse      Rule                 in Shop/Core/Orders/Order#PayAsync().
+  38:95  TypeUse      Coupon               in Shop/Core/Orders/Order#PayAsync().
+  39:26  TypeUse      IGateway             in Shop/Core/Orders/Order#PayAsync().
+  41:13  Read         State                in Shop/Core/Orders/Order#PayAsync().
+  41:22  Read         OrderState           in Shop/Core/Orders/Order#PayAsync().
+  41:33  Read         Paid                 in Shop/Core/Orders/Order#PayAsync().
+  41:41  Read         gateway              in Shop/Core/Orders/Order#PayAsync().
+  41:52  TypeUse      Offline              in Shop/Core/Orders/Order#PayAsync().
+  43:23  Instantiate  InvalidOperationException in Shop/Core/Orders/Order#PayAsync().
+  43:56  Read         State                in Shop/Core/Orders/Order#PayAsync().
+  46:22  Read         coupons              in Shop/Core/Orders/Order#PayAsync().
+  46:30  Call         Aggregate            in Shop/Core/Orders/Order#PayAsync().
+  46:40  Read         rule                 in Shop/Core/Orders/Order#PayAsync().
+  46:45  Call         Apply                in Shop/Core/Orders/Order#PayAsync().
+  46:51  Read         Total                in Shop/Core/Orders/Order#PayAsync().
+  46:76  Read         coupon               in Shop/Core/Orders/Order#PayAsync().
+  46:83  Call         Apply                in Shop/Core/Orders/Order#PayAsync().
+  46:89  Read         sum                  in Shop/Core/Orders/Order#PayAsync().
+  46:95  Call         Rounded              in Shop/Core/Orders/Order#PayAsync().
+  47:29  Read         gateway              in Shop/Core/Orders/Order#PayAsync().
+  47:37  Call         ChargeAsync          in Shop/Core/Orders/Order#PayAsync().
+  47:49  TypeUse      Receipt              in Shop/Core/Orders/Order#PayAsync().
+  47:58  Read         amount               in Shop/Core/Orders/Order#PayAsync().
+  47:69  TypeUse      Receipt              in Shop/Core/Orders/Order#PayAsync().
+  48:9   Write        State                in Shop/Core/Orders/Order#PayAsync().
+  48:17  Read         OrderState           in Shop/Core/Orders/Order#PayAsync().
+  48:28  Read         Paid                 in Shop/Core/Orders/Order#PayAsync().
+  49:14  Write        Attempts             in Shop/Core/Orders/Order#PayAsync().
+  50:13  Call         Log                  in Shop/Core/Orders/Order#PayAsync().
+  50:17  Read         receipt              in Shop/Core/Orders/Order#PayAsync().
+  51:16  Read         Result               in Shop/Core/Orders/Order#PayAsync().
+  51:23  Call         Ok                   in Shop/Core/Orders/Order#PayAsync().
+  51:26  Read         receipt              in Shop/Core/Orders/Order#PayAsync().
+  51:42  Write        Number               in Shop/Core/Orders/Order#PayAsync().
+  51:51  Call         Next                 in Shop/Core/Orders/Order#PayAsync().
+  53:30  Read         Interlocked          in Shop/Core/Orders/Order#PayAsync().Next().
+  53:42  Call         Increment            in Shop/Core/Orders/Order#PayAsync().Next().
+  53:56  Read         _counter             in Shop/Core/Orders/Order#PayAsync().Next().
+  57:10  TypeUse      IPriced              in Shop/Core/Orders/Order#Reprice().
+  57:18  Override     Reprice              in Shop/Core/Orders/Order#Reprice().
+  57:26  TypeUse      IReadOnlyDictionary  in Shop/Core/Orders/Order#Reprice().
+  59:18  TypeUse      OrderLine            in Shop/Core/Orders/Order#Reprice().
+  59:36  Read         _lines               in Shop/Core/Orders/Order#Reprice().
+  61:13  Read         line                 in Shop/Core/Orders/Order#Reprice().
+  61:18  Write        Price                in Shop/Core/Orders/Order#Reprice().
+  61:26  Read         prices               in Shop/Core/Orders/Order#Reprice().
+  61:33  Read         line                 in Shop/Core/Orders/Order#Reprice().
+  61:38  Read         Sku                  in Shop/Core/Orders/Order#Reprice().
+  64:10  Write        _discount            in Shop/Core/Orders/Order#Reprice().
+  64:21  Write        Note                 in Shop/Core/Orders/Order#Reprice().
+  67:19  TypeUse      Order                in Shop/Core/Orders/Order#`+`().
+  67:34  Override     +                    in Shop/Core/Orders/Order#`+`().
+  67:36  TypeUse      Order                in Shop/Core/Orders/Order#`+`().
+  67:48  TypeUse      OrderLine            in Shop/Core/Orders/Order#`+`().
+  67:68  Read         left                 in Shop/Core/Orders/Order#`+`().
+  67:73  Call         Add                  in Shop/Core/Orders/Order#`+`().
+  67:77  Read         right                in Shop/Core/Orders/Order#`+`().
+  69:19  Override     implicit             in Shop/Core/Orders/Order#implicit().
+  69:41  TypeUse      Order                in Shop/Core/Orders/Order#implicit().
+  69:57  Read         order                in Shop/Core/Orders/Order#implicit().
+  69:63  Read         Id                   in Shop/Core/Orders/Order#implicit().
+  72:32  Override     Sku                  in Shop/Core/Orders/OrderLine#Sku.
+  72:41  Override     Count                in Shop/Core/Orders/OrderLine#Count.
+  74:20  Override     Price                in Shop/Core/Orders/OrderLine#Price.
+  75:20  Override     Total                in Shop/Core/Orders/OrderLine#Total.
+  75:29  Read         Count                in Shop/Core/Orders/OrderLine#Total.
+  75:37  Read         Price                in Shop/Core/Orders/OrderLine#Total.
+  78:46  Override     City                 in Shop/Core/Orders/Address#City.
+  82:6   Decorate     Display              in Shop/Core/Orders/OrderState#Open.
+  82:14  Write        Name                 in Shop/Core/Orders/OrderState#Open.
+  86:28  Extends      IEntity              in Shop/Core/Orders/IPriced#
+  86:44  Extends      IExport              in Shop/Core/Orders/IPriced#
+  88:10  Override     Reprice              in Shop/Core/Orders/IPriced#Reprice().
+  88:18  TypeUse      IReadOnlyDictionary  in Shop/Core/Orders/IPriced#Reprice().
+  94:19  TypeUse      Result               in Shop/Core/Orders/Result#Ok().
+  94:26  TypeUse      T                    in Shop/Core/Orders/Result#Ok().
+  94:29  Override     Ok                   in Shop/Core/Orders/Result#Ok().
+  94:35  TypeUse      T                    in Shop/Core/Orders/Result#Ok().
+  94:51  Instantiate  Result               in Shop/Core/Orders/Result#Ok().
+  94:58  TypeUse      T                    in Shop/Core/Orders/Result#Ok().
+  94:63  Write        Value                in Shop/Core/Orders/Result#Ok().
+  94:71  Read         value                in Shop/Core/Orders/Result#Ok().
+  97:26  Extends      Result               in Shop/Core/Orders/`Result<>`#
+  99:21  TypeUse      T                    in Shop/Core/Orders/`Result<>`#Value.
+  99:23  Override     Value                in Shop/Core/Orders/`Result<>`#Value.
+  101:19 Override     Describe             in Shop/Core/Orders/`Result<>`#Describe().
+  101:45 Read         other                in Shop/Core/Orders/`Result<>`#Describe().
+  103:9  TypeUse      Result               in Shop/Core/Orders/`Result<>`#Describe().
+  103:23 Read         Value                in Shop/Core/Orders/`Result<>`#Describe().
+  104:9  TypeUse      OrderLine            in Shop/Core/Orders/`Result<>`#Describe().
+  104:27 Read         line                 in Shop/Core/Orders/`Result<>`#Describe().
+  104:32 Read         Sku                  in Shop/Core/Orders/`Result<>`#Describe().
+  105:9  TypeUse      Address              in Shop/Core/Orders/`Result<>`#Describe().
+  106:17 Call         Format               in Shop/Core/Orders/`Result<>`#Describe().
+  106:24 Read         other                in Shop/Core/Orders/`Result<>`#Describe().
+  110:17 TypeUse      Task                 in Shop/Core/Orders/`Handler<>`#
+  110:41 TypeUse      TEvent               in Shop/Core/Orders/`Handler<>`#
+  115:24 Override     Dump                 in Shop/Core/Orders/OrderExtensions#Dump().
+  115:34 TypeUse      Order                in Shop/Core/Orders/OrderExtensions#Dump().
+  115:50 Read         Console              in Shop/Core/Orders/OrderExtensions#Dump().
+  115:58 Call         WriteLine            in Shop/Core/Orders/OrderExtensions#Dump().
+  115:68 Read         order                in Shop/Core/Orders/OrderExtensions#Dump().
+  118:15 TypeUse      Order                in Shop/Core/Orders/OrderExtensions#
+  120:21 Override     IsPaid               in Shop/Core/Orders/OrderExtensions#IsPaid().
+  120:33 Read         order                in Shop/Core/Orders/OrderExtensions#IsPaid().
+  120:39 Read         State                in Shop/Core/Orders/OrderExtensions#IsPaid().
+  120:59 TypeUse      Paid                 in Shop/Core/Orders/OrderExtensions#IsPaid().
+  126:6  Decorate     Obsolete             in Shop/Core/Orders/Order#IsLate().
+  126:28 Write        DiagnosticId         in Shop/Core/Orders/Order#IsLate().
+  126:50 Read         Total                in Shop/Core/Orders/Order#IsLate().
+  127:17 Override     IsLate               in Shop/Core/Orders/Order#IsLate().
+  127:24 TypeUse      Order                in Shop/Core/Orders/Order#IsLate().
+  128:9  Read         other                in Shop/Core/Orders/Order#IsLate().
+  128:20 Read         State                in Shop/Core/Orders/Order#IsLate().
+  128:27 Read         OrderState           in Shop/Core/Orders/Order#IsLate().
+  128:38 Read         Open                 in Shop/Core/Orders/Order#IsLate().
+  128:44 Read         _lines               in Shop/Core/Orders/Order#IsLate().
+  128:51 Read         Count                in Shop/Core/Orders/Order#IsLate().
+  128:60 Read         Limit                in Shop/Core/Orders/Order#IsLate().
+  128:71 Read         other                in Shop/Core/Orders/Order#IsLate().
+  128:77 Read         _lines               in Shop/Core/Orders/Order#IsLate().
+  128:84 Call         Exists               in Shop/Core/Orders/Order#IsLate().
+  128:91 Read         IsOpen               in Shop/Core/Orders/Order#IsLate().
+  129:12 Read         Limits               in Shop/Core/Orders/Order#IsLate().
+  129:19 Read         All                  in Shop/Core/Orders/Order#IsLate().
+  129:23 Call         TryGetValue          in Shop/Core/Orders/Order#IsLate().
+  129:40 Read         other                in Shop/Core/Orders/Order#IsLate().
+  129:46 Read         Id                   in Shop/Core/Orders/Order#IsLate().
+  129:73 Read         State                in Shop/Core/Orders/Order#IsLate().
+  129:93 TypeUse      Paid                 in Shop/Core/Orders/Order#IsLate().
+  130:12 Read         other                in Shop/Core/Orders/Order#IsLate().
+  130:19 Read         ShipTo               in Shop/Core/Orders/Order#IsLate().
+  130:27 Read         City                 in Shop/Core/Orders/Order#IsLate().
+  130:35 Read         Shop                 in Shop/Core/Orders/Order#IsLate().
+  130:40 Read         Core                 in Shop/Core/Orders/Order#IsLate().
+  130:45 Read         Config               in Shop/Core/Orders/Order#IsLate().
+  130:52 Read         City                 in Shop/Core/Orders/Order#IsLate().

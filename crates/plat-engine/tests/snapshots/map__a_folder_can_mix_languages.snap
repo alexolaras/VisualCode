@@ -1,0 +1,16 @@
+---
+source: crates/plat-engine/tests/map.rs
+expression: "list_wires(&folder, &answers)"
+---
+mixed: App -> Core x6
+App: About -> Program x1
+Core: Order -> Audit x5
+Core: Order -> Pricing x3
+Core: Order -> OrderLine x3
+Core: Microsoft.Extensions.DependencyInjection -> Order x1
+Audit: Receipt -> Receipt<> x2
+Pricing: Discount -> IPriceRule x2
+Order: Pay -> OnPaid x1
+Order: Pay -> _lines x1
+Order: Add -> _lines x1
+web: main.ts -> total.ts x2

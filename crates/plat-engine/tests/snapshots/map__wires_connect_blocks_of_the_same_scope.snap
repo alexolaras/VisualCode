@@ -1,0 +1,29 @@
+---
+source: crates/plat-engine/tests/map.rs
+expression: "list_wires(&folder, &answers)"
+---
+ts-mini: @shop/web -> @shop/core x8
+@shop/core: cart -> price.ts x14
+@shop/core: index.ts -> cart x1
+@shop/core: index.ts -> price.ts x1
+cart: cart.ts -> line.ts x6
+Cart: add -> #lines x1
+Cart: total -> #lines x1
+Cart: toString -> total x1
+rules.ts: Discount -> Rule x3
+rules.ts: Coupon -> Discount x3
+rules.ts: gift -> Rule x3
+rules.ts: rules -> Rule x1
+rules.ts: rules -> Coupon x1
+rules.ts: rules -> gift x1
+rules.ts: total -> Rule x1
+rules.ts: total -> rules x1
+price.ts: format -> Price x3
+price.ts: format -> withTax x1
+price.ts: withTax -> Price x1
+price.ts: withTax -> TAX x1
+@shop/web: App.tsx -> Button.tsx x4
+@shop/web: App.tsx -> help.js x1
+App.tsx: App -> loadHelp x1
+Button.tsx: Button -> Props x3
+page.ts: show -> print x1
