@@ -1,18 +1,18 @@
 import { Application, Container, Graphics } from 'pixi.js';
-import { between, type Camera, overview, pan, pointAt, zoomAt } from './camera';
+import { type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
 import { Letters } from './letters';
 import { BACKGROUND, SELECTION } from './palette';
 import { follow, type Path, pathTo } from './path';
 import { Materials, ScopeView } from './scope-view';
-import { nameOf, type Tile } from './tile';
+import type { Tile } from './tile';
 
 /** Scopes that keep their names after they leave the screen. */
 const NAMES_KEPT = 200;
 
 /** A press that moves less than this many pixels is a click. */
 const CLICK = 4;
-/** How long it takes to fly somewhere, in milliseconds. */
-const FLIGHT = 450;
+/** How long it takes to fly somewhere, in milliseconds: a bit longer if it is far away. */
+const FLIGHT = { least: 300, more: 100, most: 900 };
 
 /** A block, by the scope it is in and its position there. */
 interface Place {
@@ -39,8 +39,8 @@ export class MapView {
   #selected: Place | undefined;
   #frame = new Graphics();
   #flight = 0;
-  /** Called with the names of the selected block and those around it, outermost first. */
-  onSelect: (path: string[]) => void = () => {};
+  /** Called with the id of the selected block. */
+  onSelect: (id: number | undefined) => void = () => {};
   #scheduled: number | undefined;
   #listeners = new AbortController();
 
@@ -154,6 +154,15 @@ export class MapView {
     }
   }
 
+  /** Selects a block and flies there. */
+  goTo(id: number) {
+    const place = this.#find(id);
+    if (place) {
+      this.#select(place);
+      this.#flyTo(this.#closeUp(place));
+    }
+  }
+
   /** Draws the current state at once. Tells whether names are still missing. */
   draw(): boolean {
     const shown = new Set<ScopeView>();
@@ -219,17 +228,26 @@ export class MapView {
 
   /** Moves the camera somewhere else in a way that people can follow. */
   #flyTo(target: Camera) {
-    const from = this.#camera;
+    const { cameraAt, length } = flight(this.#camera, target, this.screen);
+    const duration = Math.min(FLIGHT.most, FLIGHT.least + FLIGHT.more * length);
     const started = performance.now();
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const step = () => {
-      const progress = calm ? 1 : Math.min(1, (performance.now() - started) / FLIGHT);
-      this.camera = between(from, target, progress * progress * (3 - 2 * progress));
+      const progress = calm ? 1 : Math.min(1, (performance.now() - started) / duration);
+      this.camera = progress === 1 ? target : cameraAt(progress * progress * (3 - 2 * progress));
       if (progress < 1) {
         this.#flight = requestAnimationFrame(step);
       }
     };
     step();
+  }
+
+  /** Where to look to see a block well. */
+  #closeUp({ scope, block }: Place): Camera {
+    const { x, y, zoom } = overview(scope.areaOf(block), this.screen);
+    const hasContents = scope.inside.some((inside) => inside.tile.id === scope.tile.ids[block]);
+    // Without any, the blocks next to it tell more than a closer look.
+    return { x, y, zoom: Math.min(hasContents ? zoom : zoom / 4, this.#maxZoom) };
   }
 
   /** The way to a block, or to the outermost container. */
@@ -275,11 +293,7 @@ export class MapView {
     this.#selected?.scope.highlight(undefined);
     this.#selected = place;
     place?.scope.highlight(place.block);
-    const path: string[] = [];
-    for (let next = place; next; next = this.#find(next.scope.tile.id)) {
-      path.unshift(nameOf(next.scope.tile, next.block));
-    }
-    this.onSelect(path);
+    this.onSelect(place && idOf(place));
     this.#schedule();
   }
 
@@ -341,9 +355,7 @@ export class MapView {
       ({ offsetX, offsetY }) => {
         const place = this.#blockAt(offsetX, offsetY);
         const [root] = this.#scopes.values();
-        const area = place ? place.scope.areaOf(place.block) : { x: 0, y: 0, ...sizeOf(root) };
-        const { x, y, zoom } = overview(area, this.screen);
-        this.#flyTo({ x, y, zoom: Math.min(zoom, this.#maxZoom) });
+        this.#flyTo(place ? this.#closeUp(place) : overview({ x: 0, y: 0, ...sizeOf(root) }, this.screen));
       },
       { signal },
     );

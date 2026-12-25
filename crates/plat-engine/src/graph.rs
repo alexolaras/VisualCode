@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use plat_langs::is_continued_by;
 use plat_lsp::{Joined, RelPath};
-use plat_model::{DescKind, Descriptor, LangId, Name, Node, NodeId, NodeKind, SymbolKey};
+use plat_model::{
+    CallFlavor, DescKind, Descriptor, LangId, Name, Node, NodeId, NodeKind, SymbolKey, TypeFlavor,
+};
 use plat_syntax::{Decl, SourceFile};
 
 use crate::Folder;
@@ -164,6 +166,41 @@ impl Graph {
         match self.node(parent).kind {
             NodeKind::Group => self.node(parent).parent,
             _ => Some(parent),
+        }
+    }
+
+    /// What people call a block of this kind, such as `method`.
+    pub fn kind(&self, id: NodeId) -> &'static str {
+        let Node { key, kind, .. } = self.node(id);
+        let around = self.container(id).map(|id| self.node(id).kind);
+        match (kind, key.lang) {
+            (NodeKind::Workspace, _) => "workspace",
+            (NodeKind::Package, LangId::CSharp) => "project",
+            (NodeKind::Package, _) => "package",
+            (NodeKind::Folder, _) => "folder",
+            (NodeKind::Module, LangId::CSharp) => "namespace",
+            (NodeKind::Module, _) if around == Some(NodeKind::Module) => "namespace",
+            (NodeKind::Module, _) => "file",
+            (NodeKind::Type(flavor), _) => match flavor {
+                TypeFlavor::Struct => "struct",
+                TypeFlavor::Enum => "enum",
+                TypeFlavor::Union => "union",
+                TypeFlavor::Trait => "trait",
+                TypeFlavor::Class => "class",
+                TypeFlavor::Interface => "interface",
+                TypeFlavor::Alias => "type",
+            },
+            (NodeKind::Callable(CallFlavor::Function), _) => "function",
+            (NodeKind::Callable(CallFlavor::Method), _) => "method",
+            (NodeKind::Field, _) if around == Some(NodeKind::Type(TypeFlavor::Enum)) => "member",
+            (NodeKind::Field, LangId::TypeScript) => "property",
+            // It can also be a property or an event.
+            (NodeKind::Field, LangId::CSharp) => "member",
+            (NodeKind::Field, _) => "field",
+            (NodeKind::Value, _) => "variable",
+            (NodeKind::Macro, _) => "macro",
+            (NodeKind::External, _) => "library",
+            (NodeKind::Group, _) => "group",
         }
     }
 

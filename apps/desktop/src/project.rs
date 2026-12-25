@@ -90,6 +90,10 @@ impl Current {
         self.lock().clone().ok_or_else(|| "no folder is open".into())
     }
 
+    pub(crate) fn map(&self) -> Result<Arc<Map>, String> {
+        Ok(self.project()?.map)
+    }
+
     /// Ends the work for whatever was shown before.
     fn start_round(&self) -> watch::Receiver<u32> {
         self.round.send_modify(|round| *round += 1);

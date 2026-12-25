@@ -14,6 +14,7 @@ import {
 } from './host';
 import { MapView } from './map/map-view';
 import { countBlocks, type Tile } from './map/tile';
+import { Sidebar } from './Sidebar';
 
 interface Props {
   folder: string;
@@ -31,24 +32,34 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
   const [settled, setSettled] = useState<Settled>();
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string>();
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<number>();
+  const [version, setVersion] = useState(0);
   const [untidy, setUntidy] = useState(0);
   const [tidied, setTidied] = useState(false);
 
-  /** Has language servers look at everything, or only at what may have changed. */
-  const findWires = useCallback(async (everything = false) => {
-    setAsking(false);
-    setSearch({ done: 0, of: 0 });
-    try {
-      const found = await drawWires(everything, setSearch);
-      if (found) {
-        view.current?.show(found.tiles);
-        setSettled(found.settled);
-      }
-    } finally {
-      setSearch(undefined);
-    }
+  const show = useCallback((tiles: readonly Tile[]) => {
+    view.current?.show(tiles);
+    setVersion((version) => version + 1);
   }, []);
+  const fail = useCallback((error: unknown) => setProblem(String(error)), []);
+
+  /** Has language servers look at everything, or only at what may have changed. */
+  const findWires = useCallback(
+    async (everything = false) => {
+      setAsking(false);
+      setSearch({ done: 0, of: 0 });
+      try {
+        const found = await drawWires(everything, setSearch);
+        if (found) {
+          show(found.tiles);
+          setSettled(found.settled);
+        }
+      } finally {
+        setSearch(undefined);
+      }
+    },
+    [show],
+  );
 
   /** Reads the folder and shows its map, first the way it is known and then with all wires. */
   const load = useCallback(
@@ -59,7 +70,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       if (view.current !== map) {
         return;
       }
-      map.show(tiles);
+      show(tiles);
       const sum = (count: (tile: Tile) => number) => tiles.reduce((sum, tile) => sum + count(tile), 0);
       setOpened({
         ...opened,
@@ -77,7 +88,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       }
       return shown;
     },
-    [folder, findWires],
+    [folder, findWires, show],
   );
 
   useEffect(() => {
@@ -101,13 +112,13 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
         await finishFrameCheck(await checkFrames(map, shown - started, wiresMs));
       }
     };
-    start().catch((error) => setProblem(String(error)));
+    start().catch(fail);
     return () => {
       closed = true;
       view.current?.destroy();
       view.current = undefined;
     };
-  }, [load, measure]);
+  }, [load, measure, fail]);
 
   useEffect(() => {
     setUntidy(0);
@@ -118,18 +129,34 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
     }
   }, [settled]);
 
-  const attempt = (work: Promise<unknown>) => work.catch((error) => setProblem(String(error)));
+  const attempt = (work: Promise<unknown>) => work.catch(fail);
   const trust = () => attempt(trustFolder().then(() => findWires()));
   const refresh = () => view.current && attempt(load(view.current, true));
   const tidy = async (change: () => Promise<Tile[]>) => {
-    view.current?.show(await change());
+    show(await change());
     setTidied(change === tidyUp);
   };
   // Finding wires checks everything again, so its warnings replace the first ones.
   const warnings = settled?.warnings ?? opened?.warnings ?? [];
 
+  let note: string | undefined;
+  if (search) {
+    note = 'Still looking for wires, so this can change.';
+  } else if (!settled) {
+    note = 'Nobody has looked for all wires yet, so some may be missing here.';
+  }
+
   return (
     <>
+      {opened?.files !== 0 && (
+        <Sidebar
+          selected={selected}
+          version={version}
+          note={note}
+          onGo={(id) => view.current?.goTo(id)}
+          onProblem={fail}
+        />
+      )}
       <div ref={parent} className="map" />
       {opened?.files === 0 && (
         <main className="welcome">
@@ -153,7 +180,6 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
           </button>
         </section>
       )}
-      {selected.length > 0 && <output className="selected">{selected.join(' › ')}</output>}
       <footer>
         <strong>{opened?.name ?? folder}</strong>
         {opened && (

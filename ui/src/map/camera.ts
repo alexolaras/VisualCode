@@ -61,15 +61,36 @@ export function pointAt(camera: Camera, screen: Size, x: number, y: number) {
   };
 }
 
+/** How much a flight zooms out on the way. People find this value the most pleasant. */
+const RHO = Math.SQRT2;
+
 /**
- * A stop on the way from one camera to another, for `progress` from 0 to 1.
+ * The way from one camera to another that is the easiest to follow. If the target is far away, it
+ * zooms out until both ends are in view, and in again. This is "Smooth and efficient zooming and
+ * panning" by van Wijk and Nuij.
  *
- * The closer it is to the map, the less it moves sideways, so the target never leaves the screen
- * while zooming in on it.
+ * `cameraAt` takes a progress from 0 to 1. `length` says how much there is to see on the way.
  */
-export function between(from: Camera, to: Camera, progress: number): Camera {
-  const ratio = to.zoom / from.zoom;
-  const zoom = from.zoom * ratio ** progress;
-  const share = Math.abs(ratio - 1) < 1e-6 ? progress : (1 - from.zoom / zoom) / (1 - 1 / ratio);
-  return { x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share, zoom };
+export function flight(from: Camera, to: Camera, screen: Size) {
+  const [start, end] = [screen.width / from.zoom, screen.width / to.zoom];
+  const [dx, dy] = [to.x - from.x, to.y - from.y];
+  const distance = Math.hypot(dx, dy);
+  if (distance < 1e-6 * Math.min(start, end)) {
+    const cameraAt = (progress: number): Camera => {
+      return { x: from.x, y: from.y, zoom: from.zoom * (to.zoom / from.zoom) ** progress };
+    };
+    return { cameraAt, length: Math.abs(Math.log(end / start)) / RHO };
+  }
+  const slope = (width: number, sign: number) =>
+    (end ** 2 - start ** 2 + sign * RHO ** 4 * distance ** 2) / (2 * width * RHO ** 2 * distance);
+  const first = -Math.asinh(slope(start, 1));
+  const last = -Math.asinh(slope(end, -1));
+  const cameraAt = (progress: number): Camera => {
+    const at = first + (last - first) * progress;
+    const moved = (start / RHO ** 2) * (Math.cosh(first) * Math.tanh(at) - Math.sinh(first));
+    const width = (start * Math.cosh(first)) / Math.cosh(at);
+    const share = moved / distance;
+    return { x: from.x + dx * share, y: from.y + dy * share, zoom: screen.width / width };
+  };
+  return { cameraAt, length: (last - first) / RHO };
 }

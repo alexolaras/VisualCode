@@ -5,8 +5,8 @@ Every wire on the map comes from a compiler's own understanding of the code, not
 
 **Status: early development.** The window opens a folder with C#, TypeScript, JavaScript or Vue code, or a mix of them,
 and draws its map, with wires. When you open the folder again, the map is there at once, and every block is where it
-was. Large classes and folders are divided into groups, such as `get… methods` or `A–F files`. There is no text search
-yet.
+was. Large classes and folders are divided into groups, such as `get… methods` or `A–F files`. You can find any block
+by its name, and see what uses it and what it uses. You cannot read or search the code itself yet.
 
 ## What works today
 
@@ -30,6 +30,21 @@ Measured in December 2026 on a 14-core Windows desktop with a 75 Hz display. The
 layout tests reproduce these numbers. The other tools are an older TypeScript compiler, Vue's released language tools,
 `scip-dotnet` and rust-analyzer's own index. The last two share their compiler with the server we ask, so they show that
 we lose nothing, not that the compiler is right.
+
+## Finding your way
+
+| | |
+|---|---|
+| Move around | Drag the map. Zoom with the wheel |
+| Look into a block | Double-click it. On the empty map, that shows everything again |
+| Find a block | **Ctrl+F**, then a part of its name, or `gEAC` for `getElementAbsoluteCoords`, or `App.render` for a method of a class |
+| See what depends on a block | Click it. The list on the left has all users, and a click on one of them flies there |
+
+For a package, a folder or a class, the lists have everything that leads in or out, with the blocks inside that it is
+about. That is how to see which calls a wire on the map stands for.
+
+The lists contain calls, imports, types and writes. Code that only reads a value, or passes a function on without
+calling it (`onClick={save}`), is missing.
 
 ## Languages
 

@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod frame_check;
+mod lookup;
 mod project;
 mod trust;
 
@@ -87,6 +88,8 @@ fn main() {
             project::count_untidy,
             project::tidy_up,
             project::undo_tidy_up,
+            lookup::find_blocks,
+            lookup::look_at,
             frame_check::finish_frame_check,
         ])
         .run(tauri::generate_context!())

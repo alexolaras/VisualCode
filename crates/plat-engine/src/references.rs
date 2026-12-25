@@ -67,20 +67,23 @@ fn lift(graph: &Graph, from: NodeId, to: NodeId) -> Option<(NodeId, NodeId, Node
 }
 
 #[cfg(test)]
+pub(crate) use tests::{contains, tree};
+
+#[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
     use super::*;
 
     /// A tree, given for each block after the first how far before it its container comes.
-    fn tree() -> impl Strategy<Value = Graph> {
+    pub(crate) fn tree() -> impl Strategy<Value = Graph> {
         prop::collection::vec(any::<prop::sample::Index>(), 1..40).prop_map(|steps| {
             let parents = steps.iter().enumerate().map(|(index, step)| step.index(index + 1));
             Graph::with_parents(parents)
         })
     }
 
-    fn contains(graph: &Graph, outer: NodeId, mut inner: NodeId) -> bool {
+    pub(crate) fn contains(graph: &Graph, outer: NodeId, mut inner: NodeId) -> bool {
         while inner != outer {
             match graph.node(inner).parent {
                 Some(parent) => inner = parent,

@@ -1,6 +1,9 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type { Details } from './generated/Details';
 import type { FrameReport } from './generated/FrameReport';
 import type { Launch } from './generated/Launch';
+import type { Listed } from './generated/Listed';
+import type { Listing } from './generated/Listing';
 import type { Opened } from './generated/Opened';
 import type { Search } from './generated/Search';
 import type { Settled } from './generated/Settled';
@@ -37,6 +40,12 @@ export async function drawWires(
   const settled = await invoke<Settled | null>('draw_wires', { everything, onProgress, onTiles });
   return settled ? { settled, tiles: await arrived } : undefined;
 }
+
+/** The blocks whose names fit, the best ones first. */
+export const findBlocks = (query: string) => invoke<Listing<Listed>>('find_blocks', { query });
+
+/** What there is to know about a block. */
+export const lookAt = (id: number) => invoke<Details | null>('look_at', { id });
 
 /** How many parts of the map have become hard to read. */
 export const countUntidy = () => invoke<number>('count_untidy');

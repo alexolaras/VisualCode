@@ -16,6 +16,7 @@ use plat_store::Saved;
 use crate::Graph;
 use crate::graph::Group;
 use crate::places::is_kept;
+use crate::words::spell;
 
 /// Containers with more blocks than this get groups.
 const MANY: usize = 60;
@@ -442,29 +443,6 @@ impl Member {
         let text = &self.name[start..end];
         if text.chars().count() == 1 { text.to_uppercase() } else { text.to_owned() }
     }
-}
-
-/// The letters and digits of a name in lower case, with a space between words, and where each of
-/// them ends in the name. `getURLParts`, `get_url_parts` and `GetUrlParts` are all the same.
-fn spell(name: &str) -> Vec<(char, usize)> {
-    let mut spelled: Vec<(char, usize)> = Vec::new();
-    let mut before = ' ';
-    let mut letters = name.char_indices().peekable();
-    while let Some((at, letter)) = letters.next() {
-        if letter.is_alphanumeric() {
-            // The last capital in a row belongs to the next word.
-            let is_last = letters.peek().is_some_and(|(_, next)| next.is_lowercase());
-            let is_capital = letter.is_uppercase() && (!before.is_uppercase() || is_last);
-            if is_capital || !before.is_alphanumeric() {
-                let space = spelled.last().map(|&(_, end)| (' ', end));
-                spelled.extend(space);
-            }
-            let end = at + letter.len_utf8();
-            spelled.extend(letter.to_lowercase().map(|letter| (letter, end)));
-        }
-        before = letter;
-    }
-    spelled
 }
 
 impl Part {

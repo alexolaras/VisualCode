@@ -7,11 +7,13 @@
 //! 5. [`wires`] draws each reference in the one scope where it connects two blocks.
 //! 6. [`scene`] places the blocks and packs everything for the view.
 //!
-//! A [`Map`] does all of this, and takes over what was saved about the folder the last time.
+//! A [`Map`] does all of this, and takes over what was saved about the folder the last time. It also
+//! answers questions about the blocks: which ones have a certain name, and what uses them.
 //!
 //! The first two only read files, so they are safe with any folder. The third runs language
 //! servers, which may run code from the folder. Never do that before the user trusts it.
 
+mod find;
 mod folder;
 mod graph;
 mod groups;
@@ -21,10 +23,13 @@ mod map;
 mod packages;
 mod places;
 mod references;
+mod relations;
 mod resolve;
 mod scene;
 mod setup;
+mod words;
 
+pub use find::Found;
 pub use folder::{Folder, Omission};
 pub use graph::Graph;
 pub use health::Health;
@@ -32,5 +37,6 @@ pub use links::Links;
 pub use map::Map;
 pub use places::Places;
 pub use references::{Reference, Wire, Wires, references, wires};
+pub use relations::{Relation, Relations};
 pub use resolve::{Answers, LanguageServer, Progress, ResolveError, resolve};
 pub use scene::{BlockStyle, scene};

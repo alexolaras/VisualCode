@@ -48,8 +48,8 @@ Only tidying up makes new groups for a container that was on the map already. It
 ## Consequences
 
 - Finding a block takes one more step. Its group is in the path that the window shows for a selected block.
-- A wire between two groups stands for all references between their contents. Which method calls which one in another
-  group is not visible yet. That needs a list of callers and callees.
+- A wire between two groups stands for all references between their contents. The map does not show which method calls
+  which one in another group. The lists of a selected group do.
 - Names that are all the same cannot be told apart, so a test file with 82 functions called `data` gets a group of 82.
 - Maps that were saved before there were groups stay as they are until someone tidies them up.
 - How a rule is written in a key must never change, or saved groups would be lost.

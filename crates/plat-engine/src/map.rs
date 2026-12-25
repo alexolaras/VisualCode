@@ -1,15 +1,17 @@
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use plat_model::{H128, LangId, NodeId, Tile};
 use plat_store::Saved;
 
+use crate::find::{Found, Names};
 use crate::groups::{self, is_outgrown};
+use crate::relations::{Relations, relations};
 use crate::scene::untidy;
 use crate::setup::setup;
 use crate::{
-    Answers, Folder, Graph, Health, LanguageServer, Links, Places, Progress, references, resolve,
-    scene, wires,
+    Answers, Folder, Graph, Health, LanguageServer, Links, Places, Progress, Reference, references,
+    resolve, scene, wires,
 };
 
 /// The map of a folder, with the wires that are known so far and a place for every block.
@@ -19,8 +21,12 @@ pub struct Map {
     code: Arc<Code>,
     graph: Arc<Graph>,
     links: Arc<Links>,
+    /// The links that lead from one block to another.
+    references: Vec<Reference>,
     places: Places,
     tiles: Vec<Tile>,
+    /// Only once someone looks for a name.
+    names: OnceLock<Names>,
 }
 
 /// What does not change as long as nobody reads the folder again.
@@ -47,13 +53,17 @@ impl Map {
     }
 
     fn draw(code: Arc<Code>, graph: Arc<Graph>, links: Arc<Links>, places: Places) -> Map {
-        let wires = wires(&graph, &references(&code.folder, &graph, &links));
-        let tiles = scene(&graph, &wires, &places);
-        Map { tiles, code, graph, links, places }
+        let references = references(&code.folder, &graph, &links);
+        let tiles = scene(&graph, &wires(&graph, &references), &places);
+        Map { tiles, code, graph, links, references, places, names: OnceLock::new() }
     }
 
     pub fn folder(&self) -> &Folder {
         &self.code.folder
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.graph
     }
 
     /// The languages that can be searched.
@@ -64,6 +74,17 @@ impl Map {
     /// One for each container, before those inside it.
     pub fn tiles(&self) -> &[Tile] {
         &self.tiles
+    }
+
+    /// The blocks whose names fit what someone typed, but at most `limit` of them.
+    pub fn find(&self, query: &str, limit: usize) -> Found {
+        let names = self.names.get_or_init(|| Names::new(&self.graph));
+        names.find(&self.graph, &self.references, query, limit)
+    }
+
+    /// What uses a block, and what it uses.
+    pub fn relations(&self, id: NodeId) -> Relations {
+        relations(&self.graph, &self.references, id)
     }
 
     pub fn health(&self) -> Health {
@@ -145,6 +166,7 @@ mod tests {
     use plat_store::Store;
 
     use super::*;
+    use crate::Relation;
 
     /// A folder with code that tests can change, and the file for its map.
     struct Project {
@@ -575,5 +597,153 @@ mod tests {
             (contents(map, group), contents(map, map.graph.container(NodeId(group.0 + 2)).unwrap()))
         });
         assert_eq!(before, after);
+    }
+
+    /// What a query finds, as `kind name`.
+    fn found(map: &Map, query: &str) -> Vec<String> {
+        let Found { blocks, total } = map.find(query, 100);
+        assert_eq!(blocks.len(), total);
+        let title = |&id: &NodeId| format!("{} {}", map.graph.kind(id), map.graph.node(id).name);
+        blocks.iter().map(title).collect()
+    }
+
+    #[test]
+    fn blocks_are_found_by_name() {
+        let app = "
+            class App {
+                render() { this.renderMenu(); }
+                renderMenu() { getURL(); }
+                #secret = 1;
+            }
+            enum Theme { Light, Cart }
+            function cartOf() {}
+            function appRender() { return new Theme(); }";
+        let tools = "
+            function render() {}
+            function prerender() {}
+            function get_url() {}
+            function getURL() {}
+            function theme() {}
+            function main() { getURL(); }";
+        let project = Project::new(
+            "find",
+            TS,
+            &[
+                ("package.json", r#"{ "name": "@my/shop" }"#),
+                ("ui/App.tsx", app),
+                ("tools/render.ts", tools),
+                ("tools/cart.ts", ""),
+            ],
+        );
+        let map = project.search(&project.open());
+
+        // The whole name, then its start, then words in it, then anything else.
+        assert_eq!(
+            found(&map, "render"),
+            [
+                "function render",
+                "method render",
+                "file render.ts",
+                "method renderMenu",
+                "function appRender",
+                "function prerender",
+            ]
+        );
+        assert_eq!(found(&map, "menu"), ["method renderMenu"]);
+        assert_eq!(found(&map, "rm"), ["method renderMenu"]);
+        assert_eq!(found(&map, "RENDER MENU"), ["method renderMenu"]);
+        // Whoever types capitals or underscores means them.
+        assert_eq!(found(&map, "geturl"), ["function getURL", "function get_url"]);
+        assert_eq!(found(&map, "get_url"), ["function get_url", "function getURL"]);
+        assert_eq!(found(&map, "theme"), ["enum Theme", "function theme"], "it is used more");
+        assert_eq!(found(&map, "Theme"), ["enum Theme", "function theme"]);
+        assert_eq!(found(&map, "app"), ["class App", "file App.tsx", "function appRender"]);
+        // With a container, in any order.
+        for query in ["App.render", "render app", "App/render()", "app › render"] {
+            let expected = ["method render", "function appRender", "method renderMenu"];
+            assert_eq!(found(&map, query), expected, "{query}");
+        }
+        assert_eq!(found(&map, "tools render")[..2], ["function render", "file render.ts"]);
+        assert_eq!(found(&map, "App.tsx")[0], "file App.tsx");
+        assert_eq!(found(&map, "Theme.Light"), ["member Light"]);
+        assert_eq!(found(&map, "#secret"), ["property #secret"]);
+        assert_eq!(found(&map, "shop"), ["package @my/shop"]);
+        assert_eq!(found(&map, "my"), ["package @my/shop"]);
+        // Fields come after whatever else fits as well.
+        assert_eq!(found(&map, "cart"), ["file cart.ts", "member Cart", "function cartOf"]);
+        for query in ["", " ", "...", "nowhere", "nowhere.render", "ools.render"] {
+            assert_eq!(found(&map, query), Vec::<String>::new(), "{query:?}");
+        }
+
+        let first = map.find("render", 2);
+        assert_eq!((first.blocks.len(), first.total), (2, 6));
+    }
+
+    /// The only block with a name.
+    fn block(map: &Map, name: &str) -> NodeId {
+        let ids: Vec<_> = map.graph.ids().filter(|&id| map.graph.node(id).name == name).collect();
+        assert_eq!(ids.len(), 1, "{name}");
+        ids[0]
+    }
+
+    /// The blocks that use another one, and those that it uses, as `name xcount: ends`.
+    fn related(map: &Map, id: NodeId) -> [Vec<String>; 2] {
+        let name = |id: NodeId| map.graph.node(id).name.as_str();
+        let line = |relation: &Relation| {
+            let ends: Vec<&str> = relation.ends.iter().map(|&end| name(end)).collect();
+            format!("{} x{}: {}", name(relation.other), relation.count(), ends.join(" "))
+        };
+        let Relations { used_by, uses } = map.relations(id);
+        [used_by, uses].map(|relations| relations.iter().map(line).collect())
+    }
+
+    #[test]
+    fn a_block_knows_what_uses_it_and_what_it_uses() {
+        let cart = "
+            import { price } from './price';
+            interface Priced {}
+            function sum(a: Priced, b: Priced) {}
+            class Cart implements Priced {
+                check() { price(); return new Cart(); }
+                total() { this.check(); return price() + price(); }
+            }";
+        let main = "
+            import { Cart } from './cart';
+            function main() { new Cart().total(); }";
+        let price = "function price() { return price(); }";
+        let files = [SHOP[0], ("cart.ts", cart), ("main.ts", main), ("price.ts", price)];
+        let project = Project::new("relations", TS, &files);
+        let map = project.open();
+        assert_eq!(map.relations(block(&map, "price")), Relations::default());
+        let map = project.search(&map);
+        let relations = |name| related(&map, block(&map, name));
+
+        // Calls before imports, and most calls first. That it calls itself is nobody's business.
+        let users = ["total x2: price", "check x1: price", "cart.ts x1: price"];
+        assert_eq!(relations("price"), [users.map(String::from).to_vec(), vec![]]);
+        let [users, used] = relations("total");
+        assert_eq!(users, ["main x1: total"]);
+        assert_eq!(used, ["price x2: total", "check x1: total"]);
+        // An interface says little without the types behind it.
+        assert_eq!(relations("Priced")[0], ["Cart x1: Priced", "sum x2: Priced"]);
+        // What is inside a container counts as a part of it, and stays out of the lists.
+        let [users, used] = relations("Cart");
+        assert_eq!(users, ["main x2: Cart total", "main.ts x1: Cart"]);
+        assert_eq!(used, ["Priced x1: Cart", "price x3: total check"]);
+        assert_eq!(relations("check")[1], ["Cart x1: check", "price x1: check"]);
+        assert_eq!(relations("shop"), [vec![], Vec::<String>::new()]);
+    }
+
+    /// On the map, there is only one wire between two groups.
+    #[test]
+    fn a_group_knows_the_blocks_behind_its_wires() {
+        let project =
+            Project::new("behind", TS, &[("all.ts", &alphabets(&["draw", "get", "set"]))]);
+        let map = project.search(&project.open());
+        let [users, used] = related(&map, block(&map, "get… functions"));
+        let expected = |format: fn(char) -> String| ('A'..='Z').map(format).collect::<Vec<_>>();
+        assert_eq!(users, expected(|letter| format!("draw{letter} x1: get{letter}")));
+        assert_eq!(used, expected(|letter| format!("set{letter} x1: get{letter}")));
+        assert_eq!(found(&map, "functions"), Vec::<String>::new(), "a group is not in the code");
     }
 }
