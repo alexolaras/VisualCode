@@ -23,3 +23,4 @@ To change one, add a new page that replaces it. Do not rewrite the old one.
 | [0016](0016-what-implements-what.md) | What implements what |
 | [0017](0017-wires-run-between-blocks.md) | Wires run between blocks, not behind them |
 | [0018](0018-wires-go-on-through-pins.md) | Wires go on through pins to what they are about |
+| [0019](0019-a-budget-for-strong-wires.md) | Only the 150 heaviest wires on the screen are strong |

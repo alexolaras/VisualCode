@@ -1,5 +1,15 @@
-import { Buffer, BufferUsage, Container, Geometry, Mesh, Shader, type VertexFormat } from 'pixi.js';
+import {
+  Buffer,
+  BufferUsage,
+  Container,
+  Geometry,
+  Mesh,
+  Shader,
+  UniformGroup,
+  type VertexFormat,
+} from 'pixi.js';
 import type { Traced } from '../generated/Traced';
+import { LAST, passesThrough } from './budget';
 import type { Area, Camera, Size } from './camera';
 import { fitLabel, placeLabel } from './label';
 import type { Letters } from './letters';
@@ -46,7 +56,11 @@ export class Materials {
     usage: BufferUsage.INDEX | BufferUsage.COPY_DST,
   });
   readonly blocks = Shader.from({ gl: { vertex: BLOCK_VERTEX, fragment: BLOCK_FRAGMENT, name: 'blocks' } });
-  readonly wires = Shader.from({ gl: { vertex: WIRE_VERTEX, fragment: WIRE_FRAGMENT, name: 'wires' } });
+  readonly #budget = new UniformGroup({ uLastRank: { value: 0, type: 'f32' } });
+  readonly wires = Shader.from({
+    gl: { vertex: WIRE_VERTEX, fragment: WIRE_FRAGMENT, name: 'wires' },
+    resources: { budget: this.#budget },
+  });
   readonly names: Shader;
 
   constructor(readonly letters: Letters) {
@@ -54,6 +68,11 @@ export class Materials {
       gl: { vertex: LETTER_VERTEX, fragment: LETTER_FRAGMENT, name: 'names' },
       resources: { uAtlas: letters.atlas, uSampler: letters.atlas.style },
     });
+  }
+
+  /** Wires with a rank after this one stay in the background. */
+  set lastRank(rank: number) {
+    this.#budget.uniforms.uLastRank = rank;
   }
 }
 
@@ -82,6 +101,8 @@ export class ScopeView {
 
   constructor(
     readonly tile: Tile,
+    /** The rank of each wire. */
+    readonly ranks: ArrayLike<number>,
     around: ScopeView | undefined,
     materials: Materials,
   ) {
@@ -139,6 +160,18 @@ export class ScopeView {
     return { x: this.x + x * scale, y: this.y + y * scale, width: width * scale, height: height * scale };
   }
 
+  /** The ranks of its wires that are on the screen, without those that never have full strength. */
+  ranksInView(camera: Camera, screen: Size): number[] {
+    const scale = this.scale * camera.zoom;
+    const area = {
+      x: (camera.x - this.x) / this.scale - screen.width / 2 / scale,
+      y: (camera.y - this.y) / this.scale - screen.height / 2 / scale,
+      width: screen.width / scale,
+      height: screen.height / scale,
+    };
+    return Array.from(this.ranks).filter((rank, wire) => rank < LAST && passesThrough(this.tile, wire, area));
+  }
+
   /** The references to bring out, on their way through this scope. */
   set traced(traced: readonly Traced[]) {
     this.#highlighted?.geometry.destroy();
@@ -152,11 +185,8 @@ export class ScopeView {
     return x >= this.x && y >= this.y && x < this.x + width * this.scale && y < this.y + height * this.scale;
   }
 
-  /**
-   * Follows the camera. `layer` is where scopes of this depth go. `dim` puts most wires in the
-   * background, because others are brought out.
-   */
-  show(camera: Camera, screen: Size, visibility: number, layer: Container, dim: boolean) {
+  /** Follows the camera. `layer` is where scopes of this depth go. */
+  show(camera: Camera, screen: Size, visibility: number, layer: Container) {
     if (!this.#container) {
       this.#container = this.#build();
       layer.addChild(this.#container);
@@ -170,8 +200,7 @@ export class ScopeView {
     this.#container.alpha = visibility;
     if (this.#wires) {
       const screens = (this.size * camera.zoom) / Math.sqrt(screen.width * screen.height);
-      const fading = Math.min(1, Math.max(FAINTEST_WIRES, WIRES_FADE_FROM / screens));
-      this.#wires.alpha = fading * (dim ? 0.4 : 1);
+      this.#wires.alpha = Math.min(1, Math.max(FAINTEST_WIRES, WIRES_FADE_FROM / screens));
     }
     this.#container.scale.set(this.scale * camera.zoom);
     this.#container.position.set(
@@ -261,7 +290,7 @@ export class ScopeView {
     const container = new Container();
     // Wires go first. If blocks leave no gap, some have to pass behind them.
     if (this.tile.wires.length > 0) {
-      this.#wires = container.addChild(wireMesh(allStrokes(this.tile), this.#materials));
+      this.#wires = container.addChild(wireMesh(allStrokes(this.tile, this.ranks), this.#materials));
     }
     container.addChild(blockMesh(this.tile, this.#materials));
     return container;
@@ -282,11 +311,12 @@ function blockMesh(tile: Tile, materials: Materials) {
   );
 }
 
-function wireMesh({ segments, widths, colors }: Strokes, materials: Materials) {
+function wireMesh({ segments, widths, colors, ranks }: Strokes, materials: Materials) {
   const attributes = {
     aSegment: new Float32Array(segments),
     aWidth: new Float32Array(widths),
     aColor: new Uint8Array(colors),
+    aRank: new Float32Array(ranks),
   };
   return squares(widths.length, attributes, materials, materials.wires);
 }

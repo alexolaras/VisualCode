@@ -47,6 +47,9 @@ On the left of a block are the wires of those who use it, and on the right those
 together until they part. A dot marks where they do, and without one they only cross. The larger dots on the sides of
 packages, files and classes are pins: wires go on through them to what they are about.
 
+The 150 wires on the screen that stand for the most references are strong, and all others faint. Zoom in, and lighter
+ones get their turn.
+
 If you click a block, green wires lead to those who use it, and orange ones to what it uses, all the way to the other
 end.
 

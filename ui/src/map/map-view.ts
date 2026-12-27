@@ -1,11 +1,12 @@
 import { Application, Container, Graphics } from 'pixi.js';
 import type { Traced } from '../generated/Traced';
+import { approach, lastInBudget, rankWires } from './budget';
 import { type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
 import { Letters } from './letters';
 import { BACKGROUND, SELECTION } from './palette';
 import { follow, type Path, pathTo } from './path';
 import { Materials, ScopeView } from './scope-view';
-import type { Tile } from './tile';
+import { countWires, type Tile } from './tile';
 
 /** Scopes that keep their names after they leave the screen. */
 const NAMES_KEPT = 200;
@@ -40,6 +41,11 @@ export class MapView {
   #selected: Place | undefined;
   /** The scopes where references of the selected block are brought out. */
   #traced = new Set<ScopeView>();
+  /** How many wires there are to choose from. */
+  #wires = 0;
+  /** The last rank that had full strength in the last picture, and when that was. */
+  #lastRank: number | undefined;
+  #drawn = 0;
   #frame = new Graphics();
   #flight = 0;
   /** Called with the id of the selected block. Its wires need an answer through `trace`. */
@@ -128,12 +134,15 @@ export class MapView {
     this.#shown.clear();
     this.#named.clear();
     this.#traced.clear();
-    for (const tile of tiles) {
+    const ranks = rankWires(tiles);
+    this.#wires = tiles.reduce((sum, tile) => sum + countWires(tile), 0);
+    this.#lastRank = undefined;
+    for (const [index, tile] of tiles.entries()) {
       const around = tile.parent === undefined ? undefined : this.#scopes.get(tile.parent);
       if (tile.parent !== undefined && !around) {
         throw new Error(`scope ${tile.id} arrived before scope ${tile.parent}, which contains it`);
       }
-      this.#scopes.set(tile.id, new ScopeView(tile, around, this.#materials));
+      this.#scopes.set(tile.id, new ScopeView(tile, ranks[index], around, this.#materials));
     }
     // Close enough to read the smallest names easily.
     this.#maxZoom = 3 / Math.min(1, ...tiles.map(({ id }) => this.#scopes.get(id)?.scale ?? 1));
@@ -189,11 +198,12 @@ export class MapView {
     }
   }
 
-  /** Draws the current state at once. Tells whether names are still missing. */
+  /** Draws the current state at once. Tells whether names are missing or wires still fade. */
   draw(): boolean {
     const shown = new Set<ScopeView>();
     let missing: ScopeView | undefined;
     let left = 0;
+    const ranks: number[] = [];
     const visit = (scope: ScopeView) => {
       const visibility = scope.visibility(this.#camera, this.screen);
       if (visibility === 0) {
@@ -202,7 +212,8 @@ export class MapView {
       }
       shown.add(scope);
       const layer = this.#layer(scope.depth);
-      scope.show(this.#camera, this.screen, visibility, layer, this.#traced.size > 0);
+      scope.show(this.#camera, this.screen, visibility, layer);
+      ranks.push(...scope.ranksInView(this.#camera, this.screen));
       const readable = scope.namesAreReadable(this.#camera);
       scope.namesVisible = readable;
       if (readable && scope.hasNames) {
@@ -219,6 +230,12 @@ export class MapView {
     if (root) {
       visit(root);
     }
+    // While references are brought out, all other wires step back.
+    const goal = this.#traced.size > 0 ? 0 : lastInBudget(ranks, this.#wires);
+    const now = performance.now();
+    this.#lastRank = approach(this.#lastRank ?? goal, goal, now - this.#drawn);
+    this.#drawn = now;
+    this.#materials.lastRank = this.#lastRank;
     for (const scope of this.#shown) {
       if (!shown.has(scope)) {
         scope.hide();
@@ -237,7 +254,7 @@ export class MapView {
     }
     this.#drawFrame();
     this.#app.render();
-    return left > 1;
+    return left > 1 || this.#lastRank !== goal;
   }
 
   #layer(depth: number): Container {

@@ -55,11 +55,18 @@ void main() {
 }
 `;
 
+/** How strong wires are that the budget has no room for. */
+const REST = 0.15;
+
 export const WIRE_VERTEX = `#version 300 es
 in vec2 aCorner;
 in vec4 aSegment;
 in vec4 aColor;
 in float aWidth;
+// The rank of the heaviest wire it is a part of.
+in float aRank;
+// The last rank that is drawn at full strength.
+uniform float uLastRank;
 flat out vec4 vColor;
 ${PLACE}
 void main() {
@@ -70,6 +77,9 @@ void main() {
   vColor = vec4(aColor.rgb, 1.0) * aColor.a * uColor.a;
   // Those that matter most stay visible from afar.
   vColor *= aColor.a == 1.0 ? 1.0 : min(1.0, aWidth * scale);
+  // The next third of the ranks fades out, so that wires do not flicker when the camera moves.
+  float past = (aRank - uLastRank) / (1.0 + uLastRank / 3.0);
+  vColor *= mix(1.0, ${REST.toFixed(2)}, clamp(past, 0.0, 1.0));
   vec2 along = aSegment.zw - aSegment.xy;
   float distance = length(along);
   along = distance > 0.0 ? along / distance : vec2(1.0, 0.0);
