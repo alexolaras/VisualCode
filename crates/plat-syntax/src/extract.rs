@@ -23,6 +23,8 @@ pub struct FileFacts {
     /// In source order.
     pub sites: Vec<Site>,
     pub aliases: Vec<Alias>,
+    /// What TypeScript code imports from, such as `./cart` or `react`. In source order.
+    pub modules: Vec<Span>,
     /// The file does not parse cleanly. The facts cover the parts that do.
     pub has_errors: bool,
 }
@@ -116,6 +118,19 @@ impl FileFacts {
         outer.is_none() || std::iter::successors(inner, outwards).any(|decl| Some(decl) == outer)
     }
 
+    /// What an import is from, such as `./cart` or `react`. `None` if that is not how imports work
+    /// in the language.
+    pub fn module_of(&self, import: &Site, text: &str) -> Option<Span> {
+        // In `import('./cart')`, it is all there is.
+        let before = text[..import.span.start as usize].chars().next_back();
+        if matches!(before, Some('"' | '\'' | '`')) {
+            return Some(import.span);
+        }
+        // Every other import names it at the end.
+        let after = self.modules.partition_point(|module| module.start < import.span.end);
+        self.modules.get(after).copied()
+    }
+
     /// The part of a declaration's symbol key that this file alone determines.
     pub fn local_path(&self, index: u32) -> Vec<Descriptor> {
         let decl = &self.decls[index as usize];
@@ -182,6 +197,8 @@ pub fn extract(grammar: Grammar, text: &str) -> FileFacts {
         facts.sites.sort_unstable_by_key(|site| (site.span, site.kind));
     }
     facts.aliases = captured.aliases(&facts.sites);
+    facts.modules = captured.modules.iter().map(|&module| span(module)).collect();
+    facts.modules.sort_unstable();
     facts
 }
 
@@ -204,6 +221,8 @@ struct Captured<'tree> {
     macro_calls: Vec<Node<'tree>>,
     /// The new name and what it stands for.
     aliases: Vec<(Node<'tree>, Node<'tree>)>,
+    /// What imports are from.
+    modules: Vec<Node<'tree>>,
     /// Where variables and parameters get their names.
     locals: Vec<Node<'tree>>,
     /// The statements of a C# file that are outside of any type.
@@ -249,6 +268,7 @@ impl<'tree> Captured<'tree> {
                         found.add_ref(pattern, node, Some(kind));
                     }
                     Capture::Alias => alias = Some(node),
+                    Capture::Module => found.modules.push(node),
                     Capture::Unused => {}
                     Capture::Local => found.locals.push(node),
                     Capture::Ignore => found.add_ref(pattern, node, None),

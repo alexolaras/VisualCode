@@ -25,8 +25,8 @@ references
   4:38   Read         count                in template().
   4:44   Write        value                in template().
   5:33   Read         count                in template().
-  10:8   Import       CardTitle            in (file)
-  11:10  Import       save                 in (file)
+  10:8   Import       CardTitle            in (file) from ./CardTitle.vue
+  11:10  Import       save                 in (file) from ../api.js
   14:5   Write        name                 in (file)
   15:5   Write        components           in (file)
   15:19  Read         CardTitle            in (file)

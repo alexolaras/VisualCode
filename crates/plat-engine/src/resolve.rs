@@ -370,6 +370,15 @@ impl Answers {
         }
     }
 
+    /// The same if the servers had found nothing.
+    #[cfg(test)]
+    pub(crate) fn forgotten(mut self) -> Answers {
+        for answer in self.by_file.values_mut().flatten() {
+            *answer = answer.as_ref().map(|_| Answer::NotFound);
+        }
+        self
+    }
+
     /// Where a reference leads, by its position among the sites of its file.
     ///
     /// Usually to one place. To none if the server knows nothing or failed.
@@ -392,6 +401,67 @@ impl Answers {
         self.targets_where(file, site, sources, |location, file, site| {
             !is_inner(location, file, site, sources)
         })
+    }
+
+    /// Whether a reference leads to the very place where it is. That is so for the `size` in
+    /// `{ size: 1 }` if nobody knows what type the object has to be.
+    pub(crate) fn leads_to_itself(&self, file: &RelPath, site: usize, source: &SourceFile) -> bool {
+        let answer = self.by_file.get(file).and_then(|answers| answers[site].as_ref());
+        let Some(Answer::Found(locations)) = answer else { return false };
+        let start = source.lines.utf16(&source.text, source.facts.sites[site].span.start);
+        let is_here = |location: &Location| {
+            location.start == start
+                && matches!(&location.place, Place::Inside(place) if place == file)
+        };
+        !locations.is_empty() && locations.iter().all(is_here)
+    }
+
+    /// Whether the server looked for something and has no idea where it is.
+    ///
+    /// If it cannot find what an import is about, it leads to the import. That says nothing.
+    pub(crate) fn is_lost(
+        &self,
+        file: &RelPath,
+        site: usize,
+        sources: &HashMap<RelPath, SourceFile>,
+    ) -> bool {
+        let (Some(answers), Some(source)) = (self.by_file.get(file), sources.get(file)) else {
+            return false;
+        };
+        let SourceFile { facts, lines, text, .. } = source;
+        // The import in this file that a location is in.
+        let import = |location: &Location| {
+            let is_here = matches!(&location.place, Place::Inside(place) if place == file);
+            let start = is_here.then(|| lines.offset_of_utf16(text, location.start))?;
+            let alias = facts.aliases.iter().find(|alias| alias.name.contains(start));
+            // `export { a } from './a'` makes no name that could be used here.
+            let exported = || {
+                let site = facts.sites.partition_point(|site| site.span.start < start);
+                let is_it = |it: &&Site| it.kind == RefKind::Import && it.span.start == start;
+                facts.sites.get(site).filter(is_it).map(|_| site)
+            };
+            alias.map(|alias| alias.site as usize).or_else(exported)
+        };
+        // From a name to its import, and from there to itself.
+        let mut at = site;
+        for _ in 0..2 {
+            at = match &answers[at] {
+                Some(Answer::NotFound) => return true,
+                Some(Answer::Found(locations)) => {
+                    let mut imports = locations.iter().map(import);
+                    let Some(Some(first)) = imports.next() else { return false };
+                    if !imports.all(|import| import == Some(first)) {
+                        return false;
+                    }
+                    if first == at {
+                        return true;
+                    }
+                    first
+                }
+                Some(Answer::Failed(_)) | None => return false,
+            };
+        }
+        false
     }
 
     /// `is_wanted` has a say about each location that is not an alias, given the reference that
@@ -518,6 +588,40 @@ mod tests {
         code.answer(("name.ts", "import |clsx"), ("name.ts", "import |clsx"));
         assert_eq!(code.wired(("name.ts", "|clsx(")), [""; 0]);
         assert_eq!(code.wired(("name.ts", "import |clsx")), [""; 0]);
+
+        let is_lost = |code: &Code, at: At| {
+            code.answers.is_lost(&RelPath::new(at.0), code.site(at), &code.sources)
+        };
+        assert!(is_lost(&code, ("name.ts", "|clsx(")));
+        assert!(is_lost(&code, ("name.ts", "import |clsx")));
+        assert!(!is_lost(&code, ("main.ts", "{ |store }")));
+        assert!(!is_lost(&code, ("main.ts", "{ |save as")));
+    }
+
+    #[test]
+    fn what_a_file_only_passes_on_can_be_lost_too() {
+        let mut code = Code::new(&[
+            ("index.ts", "export { save } from 'store';\nexport { load } from './load';"),
+            ("load.ts", "export function load() { return { size: 1 }; }"),
+        ]);
+        code.answer(("index.ts", "{ |save"), ("index.ts", "{ |save"));
+        code.answer(("index.ts", "{ |load"), ("load.ts", "|load"));
+        code.answer(("load.ts", "{ |size"), ("load.ts", "{ |size"));
+        let ask = |ask: fn(&Answers, &RelPath, usize, &Code) -> bool, at: At| {
+            ask(&code.answers, &RelPath::new(at.0), code.site(at), &code)
+        };
+        let is_lost = |answers: &Answers, file: &RelPath, site, code: &Code| {
+            answers.is_lost(file, site, &code.sources)
+        };
+        assert!(ask(is_lost, ("index.ts", "{ |save")));
+        assert!(!ask(is_lost, ("index.ts", "{ |load")));
+        // A property without a type is where it is. There is nothing to be found elsewhere.
+        assert!(!ask(is_lost, ("load.ts", "{ |size")));
+        let leads_to_itself = |answers: &Answers, file: &RelPath, site, code: &Code| {
+            answers.leads_to_itself(file, site, &code.sources[file])
+        };
+        assert!(ask(leads_to_itself, ("load.ts", "{ |size")));
+        assert!(!ask(leads_to_itself, ("index.ts", "{ |load")));
     }
 
     #[test]

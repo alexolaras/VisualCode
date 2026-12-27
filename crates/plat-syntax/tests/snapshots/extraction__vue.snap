@@ -21,11 +21,11 @@ declarations
 references
   2:24   Override     id                   in Row#id.
   3:18   Write        inheritAttrs         in (file)
-  7:10   Import       computed             in (file)
-  7:20   Import       ref                  in (file)
-  8:8    Import       BaseTable            in (file)
-  8:26   Import       Column               in (file)
-  9:10   Import       useRows              in (file)
+  7:10   Import       computed             in (file) from vue
+  7:20   Import       ref                  in (file) from vue
+  8:8    Import       BaseTable            in (file) from ./BaseTable.vue
+  8:26   Import       Column               in (file) from ./BaseTable.vue
+  9:10   Import       useRows              in (file) from ../composables/useRows
   11:15  Call         withDefaults         in props=
   11:28  Call         defineProps          in props=
   11:51  TypeUse      Column               in props=

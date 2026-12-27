@@ -18,10 +18,10 @@ declarations
    29-31  Value                Memo=
 
 references
-  1:8    Import       React                in (file)
-  1:17   Import       useState             in (file)
-  2:10   Import       Button               in (file)
-  3:13   Import       Icons                in (file)
+  1:8    Import       React                in (file) from react
+  1:17   Import       useState             in (file) from react
+  2:10   Import       Button               in (file) from ./Button
+  3:13   Import       Icons                in (file) from ./icons
   5:16   Override     title                in Props#title.
   5:31   Override     onClose              in Props#onClose.
   7:26   Read         title                in Dialog().

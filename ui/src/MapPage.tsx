@@ -164,13 +164,20 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
     setTidied(change === tidyUp);
   };
   // Finding wires checks everything again, so its warnings replace the first ones.
-  const warnings = settled?.warnings ?? opened?.warnings ?? [];
+  const { missing = [], warnings = [] } = settled ?? opened ?? {};
+  const all = [...missing, ...warnings];
+  let label = all.length === 1 ? '1 warning' : `${all.length} warnings`;
+  if (settled && missing.length > 0) {
+    label = 'Wires are missing';
+  }
 
   let note: string | undefined;
   if (search) {
     note = 'Still looking for wires, so this can change.';
   } else if (!settled) {
     note = 'Nobody has looked for all wires yet, so some may be missing here.';
+  } else if (missing.length > 0) {
+    note = 'Some wires are missing, maybe here too. The warning below the map says why.';
   }
 
   return (
@@ -190,7 +197,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       {opened?.files === 0 && (
         <main className="welcome">
           <h2>There is no C#, TypeScript, JavaScript or Vue code in this folder</h2>
-          <p>{warnings.join(' ')}</p>
+          <p>{all.join(' ')}</p>
         </main>
       )}
       {asking && (
@@ -201,6 +208,11 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
             This is the map without wires. To find them, language servers have to look at the folder, and they
             may run programs that they find there.
           </p>
+          {missing.map((reason) => (
+            <p key={reason} className="missing">
+              {reason}
+            </p>
+          ))}
           <button type="button" onClick={trust}>
             Trust it and find the wires
           </button>
@@ -242,11 +254,11 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
           </button>
         )}
         {problem && <span className="problem">Something went wrong: {problem}</span>}
-        {warnings.length > 0 && (
+        {all.length > 0 && (
           <details>
-            <summary>{warnings.length === 1 ? '1 warning' : `${warnings.length} warnings`}</summary>
+            <summary>{label}</summary>
             <ul>
-              {warnings.map((warning) => (
+              {all.map((warning) => (
                 <li key={warning}>{warning}</li>
               ))}
             </ul>

@@ -78,13 +78,17 @@ details.
 
 | | On the map | You also need | |
 |---|---|---|---|
-| TypeScript, JavaScript, JSX | yes | | |
-| Vue 3 | yes | Node.js | Templates included, also in plain JavaScript |
+| TypeScript, JavaScript, JSX | yes | installed packages | |
+| Vue 3 | yes | Node.js, installed packages | Templates included, also in plain JavaScript |
 | C# | yes | the .NET 10 runtime, the SDK your code asks for, and restored packages | Without Razor and Blazor markup |
 | Rust | later | rust-analyzer | |
 | Python | later | `ty` | Not yet checked against another tool |
 
 The engine reads all of them. "On the map" says whether the window shows them.
+
+If packages are missing, so are wires. Then "Wires are missing" stands below the map. Click it to see which packages
+those are and how to install them. If they were there the last time, code that has not changed keeps its old wires. The
+details are in decision [23](docs/decisions/0023-the-map-says-when-wires-are-missing.md).
 
 ## Trust
 
@@ -102,7 +106,8 @@ an MSBuild SDK of its own can still make .NET download that one.
 ## What is saved
 
 Your maps are saved on your computer, in the app's own data folder, and never next to your code. They hold the names of
-files, types and functions, and where the blocks are, but no source code. To remove them, delete this folder:
+files, types, functions and missing packages, and where the blocks are, but no source code. To remove them, delete this
+folder:
 
 | | |
 |---|---|

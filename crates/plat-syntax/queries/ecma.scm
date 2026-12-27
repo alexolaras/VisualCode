@@ -69,3 +69,7 @@
   function: (identifier) @ref.call
   arguments: (arguments . (string (string_fragment) @ref.import)))
   (#eq? @ref.call "require"))
+
+; Where the names in an import come from.
+(import_statement source: (string (string_fragment) @module))
+(export_statement source: (string (string_fragment) @module))

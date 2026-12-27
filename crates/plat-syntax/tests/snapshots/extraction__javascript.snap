@@ -23,7 +23,7 @@ declarations
    24-24  Value                view=
 
 references
-  1:10   Import       base                 in (file)
+  1:10   Import       base                 in (file) from ./base.js
   6:28   Read         base                 in Store#
   6:33   Extends      Emitter              in Store#
   7:3    Override     items                in Store#items.
@@ -42,7 +42,7 @@ references
   24:22  Render       Store                in view=
   24:28  Write        items                in view=
   26:1   Call         require              in (file)
-  26:10  Import       ./setup              in (file)
+  26:10  Import       ./setup              in (file) from ./setup
   27:9   Read         old                  in (file)
   27:17  Call         require              in (file)
-  27:26  Import       ./old                in (file)
+  27:26  Import       ./old                in (file) from ./old

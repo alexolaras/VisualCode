@@ -7,4 +7,8 @@ export type Settled = {
 /**
  * References in the code, and how many of them lead somewhere we know.
  */
-references: number, resolved: number, warnings: Array<string>, };
+references: number, resolved: number, 
+/**
+ * Why many wires are missing, if they are.
+ */
+missing: Array<string>, warnings: Array<string>, };

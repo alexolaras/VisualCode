@@ -100,9 +100,14 @@ fn csharp_has_namespaces_instead_of_folders_and_files() {
 
 #[test]
 fn says_what_is_missing() {
-    let warnings = |name| Health::check(&folder(name), &Links::default()).warnings.join("\n");
-    insta::assert_snapshot!(warnings("ts-mini"));
-    assert_eq!(warnings("csharp-mini"), "One file is not on the map: Razor is not supported yet.");
+    let health = Health::check(&folder("ts-mini"), &Links::default());
+    let lodash = "lodash is not installed, so wires will be missing. Run `npm install`, then \
+                  refresh the map.";
+    assert_eq!(health.missing, [lodash]);
+    assert_eq!(health.warnings, ["One file is not on the map: Python is not supported yet."]);
+    let health = Health::check(&folder("csharp-mini"), &Links::default());
+    assert_eq!(health.missing, [""; 0]);
+    assert_eq!(health.warnings, ["One file is not on the map: Razor is not supported yet."]);
 }
 
 #[test]
@@ -164,7 +169,10 @@ async fn wires_connect_blocks_of_the_same_scope() {
     let folder = folder("ts-mini");
     let answers = resolve(&folder, &[server(LangId::TypeScript)], |_| {}).await;
     insta::assert_snapshot!(list_wires(&folder, &answers));
-    assert_eq!(health(&folder, &answers).warnings.len(), 2, "the same as before");
+    // It knows where to find `@shop/core`, although that is not installed.
+    let lodash = "lodash is not installed, so wires are missing: 1 import leads nowhere. Run `npm \
+                  install`, then refresh the map.";
+    assert_eq!(health(&folder, &answers).missing, [lodash]);
 }
 
 /// What the members in some files implement or override, as `member -> base`.
@@ -211,7 +219,8 @@ async fn a_folder_can_mix_languages() {
     let answers = resolve(&folder, &servers, |_| {}).await;
     insta::assert_snapshot!(list_wires(&folder, &answers));
     // Without the page in Razor, and without the packages, which nobody has restored.
-    assert_eq!(health(&folder, &answers).warnings.len(), 2);
+    let health = health(&folder, &answers);
+    assert_eq!((health.missing.len(), health.warnings.len()), (1, 1));
 
     // It was not asked about names that are nowhere in the folder. It would have said so.
     let program = &folder.sources[&RelPath::new("App/Program.cs")];
@@ -269,6 +278,240 @@ async fn a_saved_map_is_as_good_as_a_new_one() {
     assert_eq!(kept.health(), fresh.health());
 }
 
+/// A folder with these files, next to those of other tests.
+fn write(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&root);
+    for (file, text) in files {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    root
+}
+
+const STRICT: &str =
+    r#"{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler" } }"#;
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn says_why_imports_lead_nowhere() {
+    let missing = async |name: &str, files: &[(&str, &str)]| {
+        let folder = read(&write(name, files));
+        let answers = resolve(&folder, &[server(LangId::TypeScript)], |_| {}).await;
+        health(&folder, &answers).missing.join("\n")
+    };
+    let mixed = [
+        (
+            "package.json",
+            r#"{ "dependencies": { "plain": "1", "react": "1", "@shop/core": "1" } }"#,
+        ),
+        ("pnpm-lock.yaml", ""),
+        ("tsconfig.json", STRICT),
+        // Nobody can help it that this one has no types.
+        ("node_modules/plain/package.json", r#"{ "name": "plain", "main": "index.js" }"#),
+        ("node_modules/plain/index.js", "exports.plain = () => {};"),
+        ("core/package.json", r#"{ "name": "@shop/core" }"#),
+        ("core/index.ts", "export const total = 1;"),
+        ("docs/package.json", r#"{ "dependencies": { "astro": "1" } }"#),
+        ("docs/package-lock.json", "{}"),
+        ("docs/index.ts", "import { page } from 'astro';"),
+        ("state.ts", "export { useState } from 'react';\nexport const here = 1;"),
+        (
+            "main.ts",
+            "import { plain } from 'plain';\nimport { useRef, useMemo as memo } from 'react';\n\
+             import { useState, here } from './state';\nimport { total } from '@shop/core';\n\
+             import { store } from '@/store';\nimport fs from 'fs';\n\
+             import logo from './logo.svg';\nimport 'react/register';\n\
+             const late = () => import('react');",
+        ),
+    ];
+    let archived = [
+        ("package.json", r#"{ "dependencies": { "react": "1" } }"#),
+        ("yarn.lock", ""),
+        (".pnp.cjs", ""),
+        ("main.ts", "import { useRef } from 'react';"),
+    ];
+    // One that is there, but whose `package.json` leads to files that are ignored.
+    let built = [
+        (".gitignore", "dist"),
+        ("tsconfig.json", STRICT),
+        ("node_modules/@shop/core/package.json", r#"{ "types": "../../../core/dist/index.d.ts" }"#),
+        ("core/package.json", r#"{ "name": "@shop/core" }"#),
+        ("core/index.ts", "export const total = 1;"),
+        ("core/dist/index.d.ts", "export declare const total = 1;"),
+        ("web/package.json", r#"{ "name": "web" }"#),
+        ("web/main.ts", "import { total } from '@shop/core';"),
+    ];
+    let before_that = &built.iter().filter(|(file, _)| !file.contains("dist/"));
+    let unbuilt: Vec<_> = before_that.clone().copied().collect();
+    let (mixed, archived, built, unbuilt) = tokio::join!(
+        missing("imports-mixed", &mixed),
+        missing("imports-archived", &archived),
+        missing("imports-built", &built),
+        missing("imports-unbuilt", &unbuilt),
+    );
+    insta::assert_snapshot!([mixed, archived, built.clone()].join("\n\n"));
+    assert_eq!(built, unbuilt);
+}
+
+#[test]
+fn a_few_missing_packages_are_no_reason_to_doubt_the_map() {
+    let check = |known: usize| {
+        let mut code = "import { gone } from 'gone';\n".to_owned();
+        (0..known).for_each(|n| writeln!(code, "import {{ a{n} }} from './known';").unwrap());
+        let manifest = r#"{ "dependencies": { "gone": "1" } }"#;
+        let root = write("tolerated", &[("package.json", manifest), ("main.ts", &code)]);
+        let health = Health::check(&read(&root), &Links::default());
+        (health.missing.len(), health.warnings.len())
+    };
+    assert_eq!(check(98), (1, 0));
+    assert_eq!(check(99), (0, 1));
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn does_not_warn_about_imports_that_are_fine() {
+    let files = [
+        ("package.json", r#"{ "dependencies": { "typed": "1", "@shop/core": "1" } }"#),
+        ("tsconfig.json", STRICT),
+        // The types of this one come from somebody else.
+        ("node_modules/@types/typed/index.d.ts", "export declare const typed: number;"),
+        // Nobody has written down that this one is needed, and it has no types.
+        ("node_modules/loose/index.js", "exports.loose = 1;"),
+        ("node_modules/@shop/core/package.json", r#"{ "types": "../../../core/setup.ts" }"#),
+        ("core/package.json", r#"{ "name": "@shop/core" }"#),
+        // It has no names to import, so the server leads nowhere.
+        ("core/setup.ts", "console.log('ready');"),
+        (
+            "main.ts",
+            "import { typed } from 'typed';\nimport { loose } from 'loose';\nimport '@shop/core';",
+        ),
+    ];
+    let folder = read(&write("imports-fine", &files));
+    assert_eq!(Health::check(&folder, &Links::default()).missing, [""; 0]);
+    let answers = resolve(&folder, &[server(LangId::TypeScript)], |_| {}).await;
+    assert_eq!(health(&folder, &answers).missing, [""; 0]);
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn a_package_that_one_place_finds_is_not_lost() {
+    let link = r#"{ "types": "../../../../core/index.ts" }"#;
+    let needs = r#"{ "dependencies": { "@shop/core": "1" } }"#;
+    let import = "import { total } from '@shop/core';";
+    let files = [
+        ("tsconfig.json", STRICT),
+        ("core/package.json", r#"{ "name": "@shop/core" }"#),
+        ("core/index.ts", "export const total = 1;"),
+        ("web/package.json", needs),
+        ("web/node_modules/@shop/core/package.json", link),
+        ("web/main.ts", import),
+        ("docs/package.json", needs),
+        ("docs/main.ts", import),
+    ];
+    let folder = read(&write("imports-partly", &files));
+    let answers = resolve(&folder, &[server(LangId::TypeScript)], |_| {}).await;
+    let expected = "@shop/core is not installed, so wires are missing: 1 import leads nowhere. Run \
+                    `npm install` in `docs`, then refresh the map.";
+    assert_eq!(health(&folder, &answers).missing, [expected]);
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn wires_stay_when_somebody_deletes_the_packages() {
+    let files = [
+        ("package.json", r#"{ "dependencies": { "box": "1", "@shop/core": "1" } }"#),
+        ("tsconfig.json", STRICT),
+        ("node_modules/box/package.json", r#"{ "types": "index.d.ts" }"#),
+        ("node_modules/box/index.d.ts", "export declare function use<T>(make: () => T): T;"),
+        ("node_modules/@shop/core/package.json", r#"{ "types": "../../../core/index.ts" }"#),
+        ("core/package.json", r#"{ "name": "@shop/core" }"#),
+        ("core/index.ts", "export interface Rule { apply(): void }"),
+        (
+            "order.ts",
+            "export class Order { total() {} }\nexport const make = () => new Order();\n\
+             export interface Paper { size: number }\n\
+             export const printer = () => (paper: Paper) => {};",
+        ),
+        (
+            "main.ts",
+            "import { use } from 'box';\nimport type { Rule } from '@shop/core';\n\
+             import { make, printer } from './order';\n\
+             export function first() { use(make).total(); }\n\
+             export function print() { use(printer)({ size: 1 }); }\n\
+             export class Coupon implements Rule { apply() {} }",
+        ),
+    ];
+    let root = write("deleted", &files);
+    let store = Store::new(&root.with_file_name("deleted-maps"), &root);
+    store.save(&Saved::default()).unwrap();
+    let open = || Map::new(read(&root), vec![server(LangId::TypeScript)], &store.load().unwrap());
+    let search = async || {
+        let map = open();
+        let map = map.with_answers(&map.search(&map.outdated(), |_| {}).await);
+        store.save(&map.saved()).unwrap();
+        map
+    };
+    // What the functions and members use.
+    let uses = |map: &Map| -> Vec<String> {
+        let graph = map.graph();
+        let name = |id: NodeId| {
+            let around = graph.container(id).unwrap();
+            format!("{}.{}", graph.node(around).name, graph.node(id).name)
+        };
+        let leaves = graph.ids().filter(|&id| graph.children(id).is_empty());
+        let uses = leaves.flat_map(|id| {
+            let uses = map.relations(id).uses.into_iter();
+            uses.map(move |used| format!("{} -> {}", name(id), name(used.other)))
+        });
+        let mut uses: Vec<String> = uses.collect();
+        uses.sort_unstable();
+        uses
+    };
+    let before = search().await;
+    let through_packages = [
+        "Coupon.apply -> Rule.apply",
+        "main.ts.first -> Order.total",
+        "main.ts.print -> Paper.size",
+    ];
+    let known = uses(&before);
+    assert!(through_packages.iter().all(|it| known.iter().any(|use_| use_ == it)), "{known:?}");
+    assert_eq!(before.health().missing, [""; 0]);
+
+    fs::remove_dir_all(root.join("node_modules")).unwrap();
+    let map = search().await;
+    assert_eq!(uses(&map), known);
+    let expected = [
+        "@shop/core and box are not installed, so wires may be missing: 2 imports lead nowhere. Run \
+         `npm install`, then refresh the map.",
+        "Files that have not changed still have their old wires.",
+    ];
+    assert_eq!(map.health().missing, expected);
+    let lost = before.health().resolved - map.health().resolved;
+    assert_eq!(lost, 3, "`use`, which leads outside, and its import");
+    assert_eq!(open().outdated(), [], "nobody has to look again");
+    assert_eq!(open().health(), map.health());
+
+    // The next search does not know either, and what is new has no old wires.
+    let more = "import { use } from 'box';\nimport { make } from './order';\n\
+                export function second() { use(make).total(); }";
+    fs::write(root.join("more.ts"), more).unwrap();
+    let map = search().await;
+    let second = |map: &Map| uses(map).iter().any(|it| it == "more.ts.second -> Order.total");
+    assert!(known.iter().all(|it| uses(&map).contains(it)));
+    assert!(!second(&map));
+    assert_eq!(map.health().missing.len(), 2);
+
+    for (file, text) in &files[2..5] {
+        fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        fs::write(root.join(file), text).unwrap();
+    }
+    let map = search().await;
+    assert!(second(&map));
+    assert_eq!(map.health().missing, [""; 0]);
+}
+
 #[tokio::test]
 #[ignore = "needs `cargo xtask servers`"]
 async fn a_server_that_fails_does_not_stop_the_others() {
@@ -283,7 +526,7 @@ async fn a_server_that_fails_does_not_stop_the_others() {
     ];
     assert_eq!(list_wires(&folder, &answers), expected.join("\n"));
     let health = health(&folder, &answers);
-    assert!(health.warnings[0].starts_with("There are no wires for C#: cannot run"));
+    assert!(health.missing[0].starts_with("There are no wires for C#: cannot run"));
     assert!(health.resolved < health.references / 2, "{health:?}");
 }
 

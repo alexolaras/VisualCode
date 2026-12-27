@@ -568,7 +568,7 @@ mod tests {
 
         // Without wires, the places of C# blocks are not worth keeping. All others are.
         let failed = fail(&project.open());
-        assert!(failed.health().warnings[0].starts_with("There are no wires for C#"));
+        assert!(failed.health().missing[0].starts_with("There are no wires for C#"));
         let places = |map: &Map| -> BTreeMap<String, bool> {
             let blocks = map.saved().blocks.into_iter().skip(1);
             blocks.map(|block| (block.key, block.place.is_some())).collect()
@@ -580,11 +580,57 @@ mod tests {
         let worked = project.search(&project.open());
         assert!(places(&worked).values().all(|placed| *placed));
         let failed = fail(&worked);
-        assert!(failed.health().warnings[0].starts_with("The wires for C# may be out of date"));
+        assert!(failed.health().missing[0].starts_with("The wires for C# may be out of date"));
         assert_eq!(failed.tiles, worked.tiles);
         let tidied = failed.tidied(&[NodeId::WORKSPACE]);
         assert_eq!(tidied.health(), failed.health());
         assert_eq!(wires(&tidied), wires(&failed));
+    }
+
+    #[test]
+    fn old_wires_stay_only_if_something_is_missing_that_was_there() {
+        let order = "class Order { void Add() { Check(); } void Check() {} }";
+        let project = Project::new(
+            "lacks",
+            &[LangId::CSharp],
+            &[("Api/Api.csproj", "<Project />"), ("Api/Order.cs", order)],
+        );
+        let lacks = |map: &Map, lacking: Option<&str>| {
+            let mut answers = Answers::by_name(map.folder(), &[LangId::CSharp]).forgotten();
+            let problem = |name| format!("Project /{name}.csproj has unresolved dependencies");
+            answers.problems = vec![(LangId::CSharp, lacking.map(problem).into_iter().collect())];
+            // It has to be known the next time as well.
+            project.map(&map.with_answers(&answers).saved())
+        };
+        let old = "Files that have not changed still have their old wires.";
+        let has_old = |map: &Map| map.health().missing.iter().any(|reason| reason == old);
+        let first = project.search(&project.open());
+        assert_eq!(wires(&first).len(), 1);
+
+        // What the server says counts.
+        let empty = lacks(&first, None);
+        assert_eq!((wires(&empty), has_old(&empty)), (vec![], false));
+        // Unless it cannot know better.
+        let kept = lacks(&first, Some("Api"));
+        assert_eq!((wires(&kept), has_old(&kept)), (wires(&first), true));
+        assert_eq!(kept.health().resolved, first.health().resolved);
+        assert_eq!(kept.health().missing.len(), 2);
+        // The wires are still from the time before, however often it says so.
+        let kept = lacks(&kept, Some("Api"));
+        assert_eq!((wires(&kept), has_old(&kept)), (wires(&first), true));
+        let empty = lacks(&kept, None);
+        assert_eq!((wires(&empty), has_old(&empty)), (vec![], false));
+
+        // If nothing more is missing than before, there is a reason that they are gone.
+        let mut answers = Answers::by_name(first.folder(), &[LangId::CSharp]);
+        let problem = "Project /Api.csproj has unresolved dependencies".to_owned();
+        answers.problems = vec![(LangId::CSharp, vec![problem])];
+        let lacking = first.with_answers(&answers);
+        assert_eq!((wires(&lacking).len(), has_old(&lacking)), (1, false));
+        let empty = lacks(&lacking, Some("Api"));
+        assert_eq!((wires(&empty), has_old(&empty)), (vec![], false));
+        let kept = lacks(&lacking, Some("Core"));
+        assert_eq!((wires(&kept).len(), has_old(&kept)), (1, true));
     }
 
     #[test]

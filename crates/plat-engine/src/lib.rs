@@ -22,6 +22,7 @@ mod graph;
 mod groups;
 mod health;
 mod heritage;
+mod imports;
 mod links;
 mod map;
 mod packages;

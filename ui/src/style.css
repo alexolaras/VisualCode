@@ -112,6 +112,10 @@ button.quiet:hover {
   overflow-wrap: anywhere;
 }
 
+.question .missing {
+  color: #f0c674;
+}
+
 .question button {
   margin: 6px 8px 0 0;
 }

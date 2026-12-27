@@ -110,6 +110,7 @@ pub(crate) enum Capture {
     Ref(RefKind),
     Ignore,
     Alias,
+    Module,
     Unused,
     /// Where a variable or parameter gets its name.
     Local,
@@ -124,6 +125,7 @@ impl Capture {
             "name" => Capture::Name,
             "ignore" => Capture::Ignore,
             "alias" => Capture::Alias,
+            "module" => Capture::Module,
             "local" => Capture::Local,
             "macro.tokens" => Capture::MacroTokens,
             "scope.impl" => Capture::ImplScope,

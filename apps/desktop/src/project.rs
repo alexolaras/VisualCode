@@ -55,6 +55,7 @@ pub(crate) struct Opened {
     files: usize,
     /// Whether language servers may look at it.
     trusted: bool,
+    missing: Vec<String>,
     warnings: Vec<String>,
     /// `None` if there is something that language servers have not seen yet. Until they have, the
     /// map shows the wires that are known from the last time.
@@ -78,6 +79,8 @@ pub(crate) struct Settled {
     /// References in the code, and how many of them lead somewhere we know.
     references: usize,
     resolved: usize,
+    /// Why many wires are missing, if they are.
+    missing: Vec<String>,
     warnings: Vec<String>,
 }
 
@@ -103,9 +106,9 @@ impl Current {
 
 impl Project {
     fn settled(&self) -> Settled {
-        let Health { references, resolved, mut warnings, .. } = self.map.health();
+        let Health { references, resolved, missing, mut warnings, .. } = self.map.health();
         warnings.splice(0..0, self.not_loaded.iter().chain(&self.not_saved).cloned());
-        Settled { references, resolved, warnings }
+        Settled { references, resolved, missing, warnings }
     }
 
     fn save(&mut self) {
@@ -165,6 +168,7 @@ pub(crate) fn open_folder(
         name: root.file_name().unwrap_or(root.as_str()).to_owned(),
         files: map.folder().sources.len(),
         trusted: trust.includes(root.as_std_path()),
+        missing: known.missing.clone(),
         warnings: known.warnings.clone(),
         settled: map.outdated().is_empty().then_some(known),
     })

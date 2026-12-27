@@ -50,11 +50,13 @@ fn describe(name: &str) -> String {
         let LineCol { line, col } = lines.utf8(site.span.start);
         let place = format!("{}:{}", line + 1, col + 1);
         let kind = format!("{:?}", site.kind);
+        let module = facts.module_of(site, &text).filter(|_| site.kind == RefKind::Import);
         writeln!(
             out,
-            "  {place:<7}{kind:<12} {:<20} in {}",
+            "  {place:<7}{kind:<12} {:<20} in {}{}",
             site.span.of(&text),
-            key(&facts, site.owner)
+            key(&facts, site.owner),
+            module.map(|module| format!(" from {}", module.of(&text))).unwrap_or_default()
         )
         .unwrap();
     }

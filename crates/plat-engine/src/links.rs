@@ -1,11 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use plat_lsp::{Answer, RelPath};
-use plat_model::{H128, Hasher128, LangId, Node, NodeId, NodeKind, TypeFlavor};
+use plat_model::{H128, Hasher128, LangId, Node, NodeId, NodeKind, RefKind, TypeFlavor};
 use plat_store::{Saved, SavedFile, SavedSearch};
-use plat_syntax::{Grammar, Site, SourceFile};
+use plat_syntax::{Grammar, SourceFile};
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
+use crate::imports::{Gap, Why, gaps};
 use crate::{Answers, Folder, Graph};
 
 /// Where the references in the code lead, as far as servers have said so.
@@ -34,6 +36,50 @@ struct Search {
     /// See [`crate::setup::setup`]. `None` if a part of the results is of no use any more.
     setup: Option<H128>,
     problems: Vec<String>,
+    gaps: Gaps,
+}
+
+/// What kept a server from finding everything, besides the problems that it has reported.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Gaps {
+    pub(crate) imports: Vec<Gap>,
+    /// Some links are from an earlier search, when less was missing.
+    pub(crate) has_earlier: bool,
+}
+
+impl Search {
+    /// Whether the links that are known from an earlier search can fill gaps in this one.
+    ///
+    /// Code does not change its meaning because somebody deletes the packages that it needs. But the
+    /// server cannot follow it any more.
+    fn lacks_more_than(&self, earlier: &Search) -> bool {
+        let missing = |search: &Search| -> BTreeSet<String> {
+            let gaps = search.gaps.imports.iter();
+            let gaps = gaps.filter(|gap| matches!(gap.why, Why::NotInstalled { .. }));
+            gaps.map(|gap| gap.module.clone()).chain(search.problems.iter().cloned()).collect()
+        };
+        let missing_now = missing(self);
+        !missing_now.is_empty()
+            && (earlier.gaps.has_earlier || !missing_now.is_subset(&missing(earlier)))
+    }
+
+    /// Ours are the only ones that are in JSON.
+    fn saved_problems(&self) -> Vec<String> {
+        let gaps = Some(&self.gaps).filter(|&gaps| *gaps != Gaps::default());
+        let gaps = gaps.and_then(|gaps| serde_json::to_string(gaps).ok());
+        self.problems.iter().cloned().chain(gaps).collect()
+    }
+
+    fn recall(setup: H128, saved: &[String]) -> Search {
+        let mut search = Search { setup: Some(setup), problems: vec![], gaps: Gaps::default() };
+        for problem in saved {
+            match serde_json::from_str(problem) {
+                Ok(gaps) => search.gaps = gaps,
+                Err(_) => search.problems.push(problem.clone()),
+            }
+        }
+        search
+    }
 }
 
 impl Links {
@@ -51,10 +97,19 @@ impl Links {
         setups: &BTreeMap<LangId, H128>,
     ) -> Links {
         let mut links = self.clone();
+        // Languages that the links from before can say more about.
+        let mut lacking: BTreeSet<LangId> = BTreeSet::new();
         for (lang, problems) in &answers.problems {
             links.files.retain(|file, _| lang_of(file) != Some(*lang));
             let setup = setups.get(lang).copied();
-            links.searches.insert(*lang, Search { setup, problems: problems.clone() });
+            let is_typescript = *lang == LangId::TypeScript;
+            let imports = if is_typescript { gaps(folder, answers) } else { vec![] };
+            let gaps = Gaps { imports, has_earlier: false };
+            let search = Search { setup, problems: problems.clone(), gaps };
+            if self.searches.get(lang).is_some_and(|earlier| search.lacks_more_than(earlier)) {
+                lacking.insert(*lang);
+            }
+            links.searches.insert(*lang, search);
             links.failures.remove(lang);
         }
         for (lang, error) in &answers.failures {
@@ -62,9 +117,17 @@ impl Links {
         }
         let files: Vec<_> = answers.by_file().collect();
         let files = files.into_par_iter().map(|(file, given)| {
-            (file.clone(), FileLinks::new(folder, graph, answers, file, given))
+            let lang = lang_of(file).filter(|lang| lacking.contains(lang));
+            let earlier = self.files.get(file).filter(|_| lang.is_some());
+            let (links, has_earlier) = FileLinks::new(folder, graph, answers, file, given, earlier);
+            (file.clone(), links, lang.filter(|_| has_earlier))
         });
-        links.files.extend(files.collect::<Vec<_>>());
+        for (file, file_links, has_earlier) in files.collect::<Vec<_>>() {
+            links.files.insert(file, file_links);
+            if let Some(search) = has_earlier.and_then(|lang| links.searches.get_mut(&lang)) {
+                search.gaps.has_earlier = true;
+            }
+        }
         links
     }
 
@@ -73,8 +136,7 @@ impl Links {
     pub(crate) fn recall(saved: &Saved, folder: &Folder, nodes: &[Option<NodeId>]) -> Links {
         let mut links = Links::default();
         for SavedSearch { lang, setup, problems } in &saved.searches {
-            let search = Search { setup: Some(*setup), problems: problems.clone() };
-            links.searches.insert(*lang, search);
+            links.searches.insert(*lang, Search::recall(*setup, problems));
         }
         let mut outdated = |file: &RelPath| {
             let search = lang_of(file).and_then(|lang| links.searches.get_mut(&lang));
@@ -132,7 +194,7 @@ impl Links {
         let searches = self.searches.iter().map(|(lang, search)| SavedSearch {
             lang: *lang,
             setup: search.setup.unwrap_or(H128::ZERO),
-            problems: search.problems.clone(),
+            problems: search.saved_problems(),
         });
         (files.collect(), searches.collect())
     }
@@ -156,6 +218,11 @@ impl Links {
         self.searches.iter().map(|(lang, search)| (*lang, search.problems.as_slice()))
     }
 
+    /// What imports did not lead to, by language.
+    pub(crate) fn gaps(&self) -> impl Iterator<Item = (LangId, &Gaps)> {
+        self.searches.iter().map(|(lang, search)| (*lang, &search.gaps))
+    }
+
     /// Why a language could not be searched the last time, and whether an earlier search has left
     /// something.
     pub(crate) fn failures(&self) -> impl Iterator<Item = (LangId, &str, bool)> {
@@ -165,16 +232,45 @@ impl Links {
 }
 
 impl FileLinks {
+    /// Where the answers say nothing, `earlier` may still know. Also returns whether it did.
     fn new(
         folder: &Folder,
         graph: &Graph,
         answers: &Answers,
         file: &RelPath,
         given: &[Option<Answer>],
-    ) -> FileLinks {
+        earlier: Option<&FileLinks>,
+    ) -> (FileLinks, bool) {
         let mut targets = Vec::new();
-        for site in 0..given.len() {
+        let mut has_earlier = false;
+        let (mut resolved, mut failed) = (0, 0);
+        let source = &folder.sources[file];
+        for (site, facts) in source.facts.sites.iter().enumerate() {
             let joined = answers.wired_targets(file, site, &folder.sources);
+            let is_import = facts.kind == RefKind::Import;
+            let is_lost =
+                (joined.is_empty() || is_import) && answers.is_lost(file, site, &folder.sources);
+            let is_open = || {
+                // A member can also implement nothing. The server does not tell the difference.
+                let is_alone = facts.kind == RefKind::Override && joined.is_empty();
+                is_lost || is_alone || answers.leads_to_itself(file, site, source)
+            };
+            let known = earlier.map(|links| links.targets_of(site as u32));
+            if let Some(known @ [_, ..]) = known
+                && is_open()
+            {
+                has_earlier = true;
+                targets.extend_from_slice(known);
+                resolved += u32::from(facts.is_mention());
+                continue;
+            }
+            match &given[site] {
+                Some(Answer::Failed(_)) => failed += 1,
+                None | Some(Answer::Found(_)) if !is_lost => {
+                    resolved += u32::from(facts.is_mention());
+                }
+                _ => {}
+            }
             let blocks = joined.iter().filter_map(|target| graph.target(target));
             let mut blocks: Vec<NodeId> = blocks.collect();
             if blocks.len() < joined.len() {
@@ -185,15 +281,13 @@ impl FileLinks {
             blocks.dedup();
             targets.extend(blocks.into_iter().map(|block| (site as u32, block)));
         }
-        let sites = folder.sources[file].facts.sites.iter().zip(given);
-        let is_resolved = |(site, answer): &(&Site, &Option<Answer>)| {
-            site.is_mention() && matches!(answer, None | Some(Answer::Found(_)))
-        };
-        FileLinks {
-            resolved: sites.filter(is_resolved).count() as u32,
-            failed: given.iter().filter(|it| matches!(it, Some(Answer::Failed(_)))).count() as u32,
-            targets,
-        }
+        (FileLinks { resolved, failed, targets }, has_earlier)
+    }
+
+    fn targets_of(&self, site: u32) -> &[(u32, NodeId)] {
+        let start = self.targets.partition_point(|(other, _)| *other < site);
+        let rest = &self.targets[start..];
+        &rest[..rest.partition_point(|(other, _)| *other == site)]
     }
 }
 

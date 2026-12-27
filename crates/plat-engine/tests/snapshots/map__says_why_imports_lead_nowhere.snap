@@ -1,0 +1,10 @@
+---
+source: crates/plat-engine/tests/map.rs
+expression: "[mixed, archived, built.clone()].join(\"\\n\\n\")"
+---
+react and @shop/core are not installed, so wires are missing: 6 imports lead nowhere. Run `pnpm install`, then refresh the map. The same goes for `docs`. Until then, nothing shows which other packages use @shop/core.
+The import of `@/store` in main.ts leads nowhere, so wires may be missing. No `package.json` or `tsconfig.json` says what that is.
+
+Yarn keeps the packages in archives, which the language server cannot read, so wires are missing: 1 import leads nowhere. It can after `yarn install` with `nodeLinker: node-modules` in `.yarnrc.yml`.
+
+Nothing shows which other packages use @shop/core. Its `package.json` leads to built files, not to the code.

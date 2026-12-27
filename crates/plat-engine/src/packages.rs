@@ -1,10 +1,9 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use plat_lsp::RelPath;
 use plat_model::{LangId, Name};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 
 use crate::Folder;
 
@@ -21,16 +20,11 @@ pub(crate) struct Package {
     pub(crate) folder: String,
     /// What the namespaces in a C# project should start with.
     pub(crate) namespace: Option<String>,
-    /// The npm packages it wants to have installed.
-    pub(crate) dependencies: Vec<String>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Deserialize)]
 struct Manifest {
     name: Option<String>,
-    dependencies: BTreeMap<String, IgnoredAny>,
-    dev_dependencies: BTreeMap<String, IgnoredAny>,
 }
 
 /// All packages in a folder, in the order of their titles. There is always one for the folder
@@ -48,7 +42,6 @@ pub(crate) fn packages(folder: &Folder) -> Vec<Package> {
             lang: None,
             folder: String::new(),
             namespace: None,
-            dependencies: vec![],
         });
     }
 
@@ -103,17 +96,12 @@ fn npm_package(file: &RelPath, text: &str, root: &Name) -> Option<Package> {
         // It only sets options for the folder, such as `"type": "module"`.
         None => return None,
     };
-    let mut dependencies: Vec<String> =
-        manifest.dependencies.into_keys().chain(manifest.dev_dependencies.into_keys()).collect();
-    dependencies.sort_unstable();
-    dependencies.dedup();
     Some(Package {
         title: name.clone(),
         name,
         lang: Some(LangId::TypeScript),
         folder: folder.to_owned(),
         namespace: None,
-        dependencies,
     })
 }
 
@@ -130,7 +118,6 @@ fn csharp_project(file: &RelPath, text: &str) -> Package {
         lang: Some(LangId::CSharp),
         folder: folder.to_owned(),
         namespace: Some(namespace.unwrap_or(name).to_owned()),
-        dependencies: vec![],
     }
 }
 

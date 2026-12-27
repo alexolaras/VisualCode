@@ -113,6 +113,7 @@ impl FileFacts {
                 .into_iter()
                 .map(|alias| Alias { name: shift(alias.name), site: alias.site + first_site }),
         );
+        self.modules.extend(part.modules.into_iter().map(shift));
         self.has_errors |= part.has_errors;
     }
 

@@ -8,7 +8,7 @@ export type Opened = { name: string, files: number,
 /**
  * Whether language servers may look at it.
  */
-trusted: boolean, warnings: Array<string>, 
+trusted: boolean, missing: Array<string>, warnings: Array<string>, 
 /**
  * `None` if there is something that language servers have not seen yet. Until they have, the
  * map shows the wires that are known from the last time.
