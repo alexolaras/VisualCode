@@ -22,6 +22,14 @@ export async function checkFrames(view: MapView, blocksMs: number, wiresMs: numb
     zoom: near,
   };
 
+  // The one with the most code.
+  const detailed = scopes.reduce((a, b) => (b.leaves.length > a.leaves.length ? b : a));
+  const close = 2.5 / detailed.scale;
+  const middle = {
+    x: detailed.x + (detailed.tile.width * detailed.scale) / 2,
+    y: detailed.y + (detailed.tile.height * detailed.scale) / 2,
+  };
+
   const views = [
     await ride(view, 'whole map', (t) => ({
       x: whole.x + (wave(t, 1) * 0.1 * screen.width) / whole.zoom,
@@ -42,6 +50,12 @@ export async function checkFrames(view: MapView, blocksMs: number, wiresMs: numb
       x: center.x + (t * 4 * screen.width) / near,
       y: center.y + (wave(t, 1) * 0.5 * screen.height) / near,
       zoom: near,
+    })),
+    // So close that all of them show their code.
+    await ride(view, 'code', (t) => ({
+      x: middle.x + ((t - 0.5) * 3 * screen.width) / close,
+      y: middle.y + (wave(t, 1) * 0.5 * screen.height) / close,
+      zoom: close * (1 + 0.1 * wave(t, 2)),
     })),
   ];
 

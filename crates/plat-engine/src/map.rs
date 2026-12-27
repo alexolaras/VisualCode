@@ -4,6 +4,7 @@ use std::sync::{Arc, OnceLock};
 use plat_model::{H128, LangId, NodeId, Tile};
 use plat_store::Saved;
 
+use crate::code::{Excerpt, code};
 use crate::find::{Found, Names};
 use crate::groups::{self, is_outgrown};
 use crate::relations::{Relations, relations};
@@ -92,6 +93,16 @@ impl Map {
     /// whole way.
     pub fn trace(&self, id: NodeId) -> Vec<Traced> {
         trace(&self.graph, &self.references, &self.tiles, id)
+    }
+
+    /// Whether there is any code for a block. Packages, folders, namespaces and groups have none.
+    pub fn has_code(&self, id: NodeId) -> bool {
+        self.graph.origins().any(|(origin, ..)| origin == id)
+    }
+
+    /// The code of some blocks, as it was when the folder was read.
+    pub fn code(&self, ids: &[NodeId]) -> Vec<Vec<Excerpt>> {
+        code(self.folder(), &self.graph, ids)
     }
 
     pub fn health(&self) -> Health {
@@ -331,6 +342,52 @@ mod tests {
         let signatures = signatures(&map);
         assert_eq!(signatures.len(), 100);
         assert_eq!(signatures["f73"], "(a73: number)");
+    }
+
+    #[test]
+    fn blocks_know_their_code() {
+        let files = [
+            (
+                "a.ts",
+                "// Sizes.\n\nexport function size(a: string): number;\nexport function size(a: any) {\n  return a;\n}\n",
+            ),
+            ("start.ts", "run();\n"),
+            ("Shop/Shop.csproj", "<Project />"),
+            ("Shop/Order.cs", "namespace Shop;\n\npublic partial class Order { }\n"),
+            ("Shop/More.cs", "namespace Shop\n{\n    /// More.\n    partial class Order;\n}\n"),
+        ];
+        let project = Project::new("code", BOTH, &files);
+        let map = project.open();
+        let names = ["size", "start.ts", "Order", "Shop"];
+        let ids = names.map(|name| map.find(name, 1).blocks[0]);
+        let show = |Excerpt { file, line, pieces }: &Excerpt| {
+            let code: String = pieces.iter().map(|piece| piece.text.as_str()).collect();
+            format!("{file}:{line} {code}")
+        };
+        let code = map.code(&ids);
+        let code: Vec<Vec<String>> =
+            code.iter().map(|excerpts| excerpts.iter().map(show).collect()).collect();
+        let expected: [&[&str]; 4] = [
+            // Both overloads.
+            &[
+                "a.ts:3 export function size(a: string): number;",
+                "a.ts:4 export function size(a: any) {\n  return a;\n}",
+            ],
+            // A file with nothing but statements.
+            &["start.ts:1 run();"],
+            // Two parts, from different files.
+            &[
+                "Shop/More.cs:3 /// More.\npartial class Order;",
+                "Shop/Order.cs:3 public partial class Order { }",
+            ],
+            &[],
+        ];
+        assert_eq!(code, expected);
+        assert_eq!(ids.map(|id| map.has_code(id)), [true, true, true, false]);
+
+        // The code belongs to the map. What happens to the file later changes nothing.
+        project.write("start.ts", "stop();");
+        assert_eq!(map.code(&ids[1..2])[0], map.code(&ids)[1]);
     }
 
     #[test]

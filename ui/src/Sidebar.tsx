@@ -16,11 +16,13 @@ interface Props {
   /** Says why some wires may be missing. */
   note: string | undefined;
   onGo: (id: number) => void;
+  /** Shows the code of a block. */
+  onRead: (id: number) => void;
   onProblem: (error: unknown) => void;
 }
 
 /** Finds blocks by name, and tells what uses the selected one. */
-export function Sidebar({ selected, version, note, onGo, onProblem }: Props) {
+export function Sidebar({ selected, version, note, onGo, onRead, onProblem }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -158,6 +160,16 @@ export function Sidebar({ selected, version, note, onGo, onProblem }: Props) {
           <p>
             {details.kind}, {details.lines.toLocaleString()} {details.lines === 1 ? 'line' : 'lines'}
           </p>
+          {details.hasCode && (
+            <button
+              type="button"
+              className="quiet read"
+              title="Shows it on the map. The Esc key ends that"
+              onClick={() => onRead(details.id)}
+            >
+              Read the code
+            </button>
+          )}
           {note && <p className="note">{note}</p>}
           {!isUnknown && (
             <>

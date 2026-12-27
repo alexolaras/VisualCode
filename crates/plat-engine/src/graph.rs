@@ -230,6 +230,17 @@ impl Graph {
         decl.map_or(nodes.file, |decl| nodes.decls[decl as usize])
     }
 
+    /// Where the code of each block is: in which file, and as which declaration there, or `None` for
+    /// all of the file. Some blocks have several such places. The files come in any order, but the
+    /// declarations of each in that of the code.
+    pub(crate) fn origins(&self) -> impl Iterator<Item = (NodeId, &RelPath, Option<u32>)> {
+        self.files.iter().flat_map(|(file, FileNodes { file: whole, decls })| {
+            let decls =
+                (0..).zip(decls).filter_map(move |(decl, &id)| Some((id?, file, Some(decl))));
+            whole.map(|id| (id, file, None)).into_iter().chain(decls)
+        })
+    }
+
     /// The block a reference leads to. `None` if it is not on the map.
     pub fn target(&self, target: &Joined) -> Option<NodeId> {
         match target {

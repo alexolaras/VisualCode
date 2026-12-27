@@ -2419,6 +2419,7 @@ dependencies = [
  "insta",
  "plat-model",
  "proptest",
+ "serde",
  "smol_str",
  "tree-sitter",
  "tree-sitter-c-sharp",

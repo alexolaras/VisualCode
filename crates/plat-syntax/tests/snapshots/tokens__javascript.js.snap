@@ -1,0 +1,49 @@
+---
+source: crates/plat-syntax/tests/tokens.rs
+expression: describe(file)
+---
+import { base } from "./base.js";
+kkkkkk          kkkk sssssssssss
+
+/**
+cccc
+ * Doc comment.
+cccccccccccccccc
+ */
+ccc
+export class Store extends base.Emitter {
+kkkkkk kkkkk ttttt kkkkkkk      ttttttt
+  items = [];
+  add = (item) => this.items.push(item);
+  fff             kkkk       ffff
+  static create() {
+  kkkkkk ffffff
+    return new Store();
+    kkkkkk kkk ttttt
+  }
+  *entries() {
+   fffffff
+    yield* this.items;
+    kkkkk  kkkk
+  }
+}
+
+class Child extends Store {}
+kkkkk ttttt kkkkkkk ttttt
+
+module.exports.run = function () {};
+                     kkkkkkkk
+var legacy = function () {
+kkk ffffff   kkkkkkkk
+  return helper(1);
+  kkkkkk ffffff n
+};
+export async function* stream() {}
+kkkkkk kkkkk kkkkkkkk  ffffff
+export const view = <Store items={[]} />;
+kkkkkk kkkkk         ttttt
+
+require("./setup");
+fffffff sssssssss
+const { old } = require("./old");
+kkkkk           fffffff sssssss

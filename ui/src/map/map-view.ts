@@ -1,15 +1,30 @@
 import { Application, Container, Graphics } from 'pixi.js';
 import type { Traced } from '../generated/Traced';
 import { approach, lastInBudget, rankWires } from './budget';
-import { type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
+import { type Area, type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
+import { CodeLayer, type CodePlace, type ReadCode } from './code-layer';
 import { Letters } from './letters';
-import { BACKGROUND, SELECTION } from './palette';
+import { BACKGROUND, blockColor, SELECTION } from './palette';
 import { follow, type Path, pathTo } from './path';
 import { Materials, ScopeView, type Text } from './scope-view';
 import { countWires, type Tile } from './tile';
 
 /** How many texts to keep, some of them for scopes that are not on the screen any more. */
 const TEXTS_KEPT = 200;
+
+/** The size of a unit of a scope, in pixels, from which on its blocks show their code. */
+const CODE_FROM = 2;
+/** Code stays until it is this much smaller, so that it does not flicker. */
+const CODE_STAYS = 0.85;
+/** At most this many blocks show their code at once: those that are closest to the middle. */
+const MOST_CODE = 16;
+/** Whoever zooms out until a block is narrower than this, in pixels, does not read its code any more. */
+const NARROWEST_CODE = 240;
+/** The size of a unit of the scope with the smallest blocks, in pixels, at which zooming in ends. */
+const CLOSEST = 6;
+
+/** The radius of the corners of a block, in units of its scope. The shader has it as well. */
+const CORNER = 6;
 
 /** A press that moves less than this many pixels is a click. */
 const CLICK = 4;
@@ -48,12 +63,13 @@ export class MapView {
   #drawn = 0;
   #frame = new Graphics();
   #flight = 0;
+  #codes: CodeLayer;
   /** Called with the id of the selected block. Its wires need an answer through `trace`. */
   onSelect: (id: number | undefined) => void = () => {};
   #scheduled: number | undefined;
   #listeners = new AbortController();
 
-  static async create(parent: HTMLElement): Promise<MapView> {
+  static async create(parent: HTMLElement, readCode: ReadCode): Promise<MapView> {
     const app = new Application();
     await app.init({
       preference: 'webgl',
@@ -68,11 +84,12 @@ export class MapView {
       sharedTicker: false,
     });
     parent.append(app.canvas);
-    return new MapView(app);
+    return new MapView(app, parent, readCode);
   }
 
-  private constructor(app: Application) {
+  private constructor(app: Application, parent: HTMLElement, readCode: ReadCode) {
     this.#app = app;
+    this.#codes = new CodeLayer(parent, readCode, () => this.#schedule());
     this.#layer(0);
     app.renderer.on('resize', () => {
       if (!this.#moved) {
@@ -80,7 +97,7 @@ export class MapView {
       }
       this.#schedule();
     });
-    this.#followPointer(app.canvas);
+    this.#followPointer(app.canvas, parent);
   }
 
   destroy() {
@@ -88,6 +105,7 @@ export class MapView {
     if (this.#scheduled !== undefined) {
       cancelAnimationFrame(this.#scheduled);
     }
+    this.#codes.destroy();
     this.#app.destroy({ removeView: true }, { children: true });
   }
 
@@ -126,6 +144,7 @@ export class MapView {
     const before = this.#moved ? this.#scopeInTheMiddle() : undefined;
     const middle = before && this.#pathTo(before.tile.id);
     const selected = this.#selected && this.#pathTo(idOf(this.#selected));
+    const withCode = new Map(this.#codes.ids.map((id) => [id, this.#pathTo(id)]));
     this.#selected = undefined;
     for (const scope of this.#scopes.values()) {
       scope.destroy();
@@ -144,8 +163,12 @@ export class MapView {
       }
       this.#scopes.set(tile.id, new ScopeView(tile, ranks[index], around, this.#materials));
     }
-    // Close enough to read the smallest names easily.
-    this.#maxZoom = 3 / Math.min(1, ...tiles.map(({ id }) => this.#scopes.get(id)?.scale ?? 1));
+    // Close enough to read the code of the smallest blocks.
+    this.#maxZoom = CLOSEST / Math.min(1, ...tiles.map(({ id }) => this.#scopes.get(id)?.scale ?? 1));
+    this.#codes.renew((id) => {
+      const path = withCode.get(id);
+      return path && this.#follow(path);
+    });
     if (selected) {
       const id = this.#follow(selected);
       this.#select(id === undefined ? undefined : this.#find(id));
@@ -198,7 +221,17 @@ export class MapView {
     }
   }
 
-  /** Draws the current state at once. Tells whether text is missing or wires still fade. */
+  /** Flies to a block and shows its code there, even if that hides what is inside. */
+  read(id: number) {
+    const place = this.#find(id);
+    if (place) {
+      this.#select(place);
+      this.#codes.open(id);
+      this.#flyTo(this.#closeUp(place, true));
+    }
+  }
+
+  /** Draws the current state at once. Tells whether something is missing or still changes. */
   draw(): boolean {
     const shown = new Set<ScopeView>();
     let missing: Text | undefined;
@@ -256,7 +289,51 @@ export class MapView {
     }
     this.#drawFrame();
     this.#app.render();
-    return left > 1 || this.#lastRank !== goal;
+    const isCodeMissing = this.#codes.draw(this.#codeOnScreen(), this.#camera, this.screen);
+    return left > 1 || this.#lastRank !== goal || isCodeMissing;
+  }
+
+  /** Where to show code: on the blocks that are large enough, and on the one that someone reads. */
+  #codeOnScreen(): Map<number, CodePlace> {
+    const { zoom } = this.#camera;
+    const found: { id: number; place: CodePlace; distance: number }[] = [];
+    for (const scope of this.#shown) {
+      const unit = scope.scale * zoom;
+      const isOpen = scope.visibility(this.#camera, this.screen) === 1;
+      if (!isOpen || unit < CODE_FROM * CODE_STAYS) {
+        continue;
+      }
+      for (const block of scope.leaves) {
+        const id = scope.tile.ids[block];
+        const isShown = this.#codes.isShown(id);
+        const distance = this.#distanceTo(scope.areaOf(block));
+        if (distance !== undefined && (isShown || unit >= CODE_FROM)) {
+          // Those that are there already do not give way to others that are hardly any closer.
+          found.push({ id, place: codePlace(scope, block), distance: distance * (isShown ? CODE_STAYS : 1) });
+        }
+      }
+    }
+    found.sort((a, b) => a.distance - b.distance);
+    const places = new Map(found.slice(0, MOST_CODE).map(({ id, place }) => [id, place]));
+
+    const { opened } = this.#codes;
+    const read = opened === undefined ? undefined : this.#find(opened);
+    if (opened !== undefined && read && this.#shown.has(read.scope)) {
+      const place = codePlace(read.scope, read.block);
+      if (this.#distanceTo(place.area) !== undefined && place.area.width * zoom >= NARROWEST_CODE) {
+        places.set(opened, place);
+      }
+    }
+    return places;
+  }
+
+  /** How many pixels an area is away from the middle of the screen, or `undefined` if it is not on it. */
+  #distanceTo({ x, y, width, height }: Area): number | undefined {
+    const { zoom } = this.#camera;
+    const { screen } = this;
+    const across = zoom * Math.max(0, x - this.#camera.x, this.#camera.x - x - width);
+    const down = zoom * Math.max(0, y - this.#camera.y, this.#camera.y - y - height);
+    return across < screen.width / 2 && down < screen.height / 2 ? Math.hypot(across, down) : undefined;
   }
 
   #layer(depth: number): Container {
@@ -284,12 +361,13 @@ export class MapView {
     step();
   }
 
-  /** Where to look to see a block well. */
-  #closeUp({ scope, block }: Place): Camera {
+  /** Where to look to see a block among its neighbors, or with all that is inside. */
+  #closeUp({ scope, block }: Place, isInside = false): Camera {
     const { x, y, zoom } = overview(scope.areaOf(block), this.screen);
-    const hasContents = scope.inside.some((inside) => inside.tile.id === scope.tile.ids[block]);
-    // Without any, the blocks next to it tell more than a closer look.
-    return { x, y, zoom: Math.min(hasContents ? zoom : zoom / 4, this.#maxZoom) };
+    if (!scope.leaves.includes(block)) {
+      return { x, y, zoom };
+    }
+    return { x, y, zoom: Math.min(isInside ? zoom : zoom / 4, CLOSEST / scope.scale) };
   }
 
   /** The way to a block, or to the outermost container. */
@@ -332,6 +410,10 @@ export class MapView {
   }
 
   #select(place: Place | undefined) {
+    if (place && this.#selected && idOf(place) === idOf(this.#selected)) {
+      // Its wires are there already.
+      return;
+    }
     this.#forget();
     this.#selected = place;
     this.onSelect(place && idOf(place));
@@ -354,7 +436,7 @@ export class MapView {
       const { zoom } = this.#camera;
       const left = (x - this.#camera.x) * zoom + this.screen.width / 2;
       const top = (y - this.#camera.y) * zoom + this.screen.height / 2;
-      this.#frame.roundRect(left, top, width * zoom, height * zoom, 3);
+      this.#frame.roundRect(left, top, width * zoom, height * zoom, Math.max(3, CORNER * scope.scale * zoom));
       this.#frame.stroke({ width: 2, color: SELECTION });
     }
   }
@@ -379,8 +461,13 @@ export class MapView {
     });
   }
 
-  #followPointer(canvas: HTMLCanvasElement) {
+  #followPointer(canvas: HTMLCanvasElement, parent: HTMLElement) {
     const { signal } = this.#listeners;
+    // Events that begin on some code have other offsets.
+    const placeOf = ({ clientX, clientY }: MouseEvent) => {
+      const { left, top } = canvas.getBoundingClientRect();
+      return [clientX - left, clientY - top] as const;
+    };
     let pressed = { x: 0, y: 0 };
     canvas.addEventListener(
       'pointerdown',
@@ -394,17 +481,29 @@ export class MapView {
       'pointerup',
       ({ offsetX, offsetY }) => {
         if (Math.hypot(offsetX - pressed.x, offsetY - pressed.y) < CLICK) {
-          this.#select(this.#blockAt(offsetX, offsetY));
+          const place = this.#blockAt(offsetX, offsetY);
+          this.#select(place);
+          this.#codes.enter(place && idOf(place));
         }
       },
       { signal },
     );
-    canvas.addEventListener(
-      'dblclick',
-      ({ offsetX, offsetY }) => {
-        const place = this.#blockAt(offsetX, offsetY);
+    // Unlike a double click, this also works if the first click has put some code under the mouse.
+    parent.addEventListener(
+      'click',
+      (event) => {
+        if (event.detail !== 2 || this.#codes.owns(event)) {
+          return;
+        }
+        const place = this.#blockAt(...placeOf(event));
         const [root] = this.#scopes.values();
-        this.#flyTo(place ? this.#closeUp(place) : overview({ x: 0, y: 0, ...sizeOf(root) }, this.screen));
+        if (!place) {
+          this.#flyTo(overview({ x: 0, y: 0, ...sizeOf(root) }, this.screen));
+        } else if (place.scope.leaves.includes(place.block)) {
+          this.read(idOf(place));
+        } else {
+          this.#flyTo(this.#closeUp(place, true));
+        }
       },
       { signal },
     );
@@ -417,14 +516,17 @@ export class MapView {
       },
       { signal },
     );
-    canvas.addEventListener(
+    parent.addEventListener(
       'wheel',
       (event) => {
+        if (this.#codes.scrolls(event)) {
+          return;
+        }
         event.preventDefault();
         // Pinching on a touchpad arrives as a wheel with the control key, in smaller steps.
         const speed = event.ctrlKey ? 0.01 : 0.0015;
         const factor = Math.exp(-event.deltaY * speed);
-        this.camera = zoomAt(this.#camera, this.screen, event.offsetX, event.offsetY, factor, this.#maxZoom);
+        this.camera = zoomAt(this.#camera, this.screen, ...placeOf(event), factor, this.#maxZoom);
       },
       { signal, passive: false },
     );
@@ -432,6 +534,12 @@ export class MapView {
 }
 
 const idOf = ({ scope, block }: Place) => scope.tile.ids[block];
+
+const codePlace = (scope: ScopeView, block: number): CodePlace => ({
+  area: scope.areaOf(block),
+  unit: scope.scale,
+  color: blockColor(scope.tile.styles[block]),
+});
 
 const sizeOf = ({ tile }: ScopeView) => ({ width: tile.width, height: tile.height });
 

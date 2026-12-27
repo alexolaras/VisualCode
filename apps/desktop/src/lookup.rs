@@ -4,6 +4,7 @@ use std::iter::successors;
 
 use plat_engine::{Graph, Relation};
 use plat_model::{NodeId, NodeKind, RefKind};
+use plat_syntax::Token;
 use serde::Serialize;
 use tauri::State;
 use ts_rs::TS;
@@ -60,6 +61,8 @@ pub(crate) struct Details {
     /// What the code says after its name, such as `(id: string): Promise<User>`.
     signature: String,
     lines: u32,
+    /// Whether [`read_code`] has something to show for it.
+    has_code: bool,
     /// The blocks around it, outermost first, this time with its group.
     around: Vec<Around>,
     used_by: Listing<Related>,
@@ -113,6 +116,7 @@ pub(crate) fn look_at(id: u32, current: State<'_, Current>) -> Result<Option<Det
         kind: graph.kind(id),
         signature: node.signature.to_string(),
         lines: node.lines,
+        has_code: map.has_code(id),
         around,
         used_by: list(&relations.used_by),
         behind: list(&relations.behind),
@@ -151,6 +155,48 @@ pub(crate) fn trace(id: u32, current: State<'_, Current>) -> Result<Vec<Traced>,
         is_in: it.is_in,
     });
     Ok(traced.collect())
+}
+
+/// Some lines of a file.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub(crate) struct Excerpt {
+    file: String,
+    /// The number of its first line.
+    line: u32,
+    pieces: Vec<Piece>,
+}
+
+/// Some code that all has the same color.
+#[derive(Serialize, TS)]
+#[ts(export)]
+pub(crate) struct Piece {
+    #[ts(type = "'comment' | 'keyword' | 'type' | 'function' | 'string' | 'number' | null")]
+    token: Option<Token>,
+    text: String,
+}
+
+impl From<plat_engine::Piece> for Piece {
+    fn from(plat_engine::Piece { token, text }: plat_engine::Piece) -> Piece {
+        Piece { token, text }
+    }
+}
+
+/// The code of some blocks, as it was when the folder was read. Those that are only on the map have
+/// none.
+#[tauri::command(async)]
+pub(crate) fn read_code(
+    ids: Vec<u32>,
+    current: State<'_, Current>,
+) -> Result<Vec<Vec<Excerpt>>, String> {
+    let code = current.map()?.code(&ids.into_iter().map(NodeId).collect::<Vec<_>>());
+    let excerpt = |excerpt: plat_engine::Excerpt| Excerpt {
+        file: excerpt.file.to_string(),
+        line: excerpt.line,
+        pieces: excerpt.pieces.into_iter().map(Piece::from).collect(),
+    };
+    Ok(code.into_iter().map(|excerpts| excerpts.into_iter().map(excerpt).collect()).collect())
 }
 
 impl Listed {

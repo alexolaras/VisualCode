@@ -85,6 +85,7 @@ export class ScopeView {
   /** Its names and its signatures. */
   readonly texts: readonly Text[];
   readonly #materials: Materials;
+  #leaves: readonly number[] | undefined;
   #container: Container | undefined;
   #wires: Mesh<Geometry, Shader> | undefined;
   #traced: readonly Traced[] = [];
@@ -145,6 +146,17 @@ export class ScopeView {
       return left >= x && top >= y && left < x + width && top < y + height;
     });
     return found < 0 ? undefined : found;
+  }
+
+  /** The blocks that have nothing inside, by their position. */
+  get leaves(): readonly number[] {
+    if (!this.#leaves) {
+      const containers = new Set(this.inside.map((scope) => scope.tile.id));
+      this.#leaves = Array.from(this.tile.ids.keys()).filter(
+        (block) => !containers.has(this.tile.ids[block]),
+      );
+    }
+    return this.#leaves;
   }
 
   /** The place of a block in root coordinates. */

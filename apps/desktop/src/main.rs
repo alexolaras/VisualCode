@@ -98,6 +98,7 @@ fn main() {
             lookup::find_blocks,
             lookup::look_at,
             lookup::trace,
+            lookup::read_code,
             frame_check::finish_frame_check,
         ])
         .run(tauri::generate_context!())

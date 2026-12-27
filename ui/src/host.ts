@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Details } from './generated/Details';
+import type { Excerpt } from './generated/Excerpt';
 import type { FrameReport } from './generated/FrameReport';
 import type { Launch } from './generated/Launch';
 import type { Listed } from './generated/Listed';
@@ -50,6 +51,9 @@ export const lookAt = (id: number) => invoke<Details | null>('look_at', { id });
 
 /** The wires between a block and all that it has to do with, on their whole way. */
 export const trace = (id: number) => invoke<Traced[]>('trace', { id });
+
+/** The code of some blocks, in the same order. */
+export const readCode = (ids: number[]) => invoke<Excerpt[][]>('read_code', { ids });
 
 /** How many parts of the map have become hard to read. */
 export const countUntidy = () => invoke<number>('count_untidy');

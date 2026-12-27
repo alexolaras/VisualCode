@@ -13,14 +13,12 @@ use plat_model::{DeclHashes, H128, Hasher128, Name, RefKind, Span};
 use crate::Grammar;
 use crate::extract::{Alias, Decl, FUNCTION, FileFacts, Site, extract};
 use crate::hashing::{feed_code, feed_prose};
+use crate::tokens::{Token, add_tokens};
 
 pub(crate) fn extract_component(text: &str) -> FileFacts {
     let mut scanner = Scanner { text, at: 0, broken: false };
     let blocks = scanner.blocks();
-    let typed = blocks.iter().any(|block| {
-        matches!(block, Block::Script { grammar: Grammar::TypeScript | Grammar::Tsx, .. })
-    });
-    let in_template = if typed { Grammar::TypeScript } else { Grammar::JavaScript };
+    let in_template = grammar_of_template(&blocks);
 
     let mut facts = FileFacts { has_errors: scanner.broken, ..FileFacts::default() };
     for block in blocks {
@@ -48,6 +46,50 @@ pub(crate) fn extract_component(text: &str) -> FileFacts {
         }
     }
     facts
+}
+
+/// Adds the tokens of a component. HTML has only tags and comments.
+pub(crate) fn code_of_component(text: &str, tokens: &mut Vec<(Span, Token)>) {
+    let blocks = Scanner { text, at: 0, broken: false }.blocks();
+    let in_template = grammar_of_template(&blocks);
+    for block in blocks {
+        match block {
+            Block::Script { grammar, code } => {
+                add_tokens(grammar, &text[code.clone()], code.start as u32, tokens);
+            }
+            Block::Template { name, pieces, .. } => {
+                tokens.push((span(&name), Token::Type));
+                for piece in pieces {
+                    match piece {
+                        Piece::Open(name) | Piece::Close(name) => {
+                            tokens.push((span(&name), Token::Type));
+                        }
+                        Piece::Comment(range) => tokens.push((span(&range), Token::Comment)),
+                        Piece::Text(_) => {}
+                        Piece::Code { range, handler } => {
+                            let (code, offset) = on_its_own(text, &range, handler);
+                            add_tokens(in_template, &code, offset as u32, tokens);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The language that the code in a template is written in.
+fn grammar_of_template(blocks: &[Block]) -> Grammar {
+    let typed = blocks.iter().any(|block| {
+        matches!(block, Block::Script { grammar: Grammar::TypeScript | Grammar::Tsx, .. })
+    });
+    if typed { Grammar::TypeScript } else { Grammar::JavaScript }
+}
+
+/// Some code from a template in a form that can be parsed, and where that would start in the file.
+fn on_its_own(text: &str, range: &Range<usize>, handler: bool) -> (String, usize) {
+    let code = &text[range.clone()];
+    // `{ a: 1 }` is an object only where a statement cannot stand.
+    if handler { (code.to_owned(), range.start) } else { (format!("({code}\n)"), range.start - 1) }
 }
 
 impl FileFacts {
@@ -103,19 +145,14 @@ impl FileFacts {
                     hasher.write_delimited(b"</");
                     hasher.write_delimited(text[name.clone()].as_bytes());
                 }
+                Piece::Comment(_) => {}
                 Piece::Text(range) => {
                     hasher.write_delimited(b"");
                     feed_prose(&text[range.clone()], &mut hasher);
                 }
                 Piece::Code { range, handler } => {
-                    let code = &text[range.clone()];
                     hasher.write_delimited(b"{{");
-                    // `{ a: 1 }` is an object only where a statement cannot stand.
-                    let (code, offset) = if *handler {
-                        (code.to_owned(), range.start)
-                    } else {
-                        (format!("({code}\n)"), range.start - 1)
-                    };
+                    let (code, offset) = on_its_own(text, range, *handler);
                     let facts = extract(grammar, &code);
                     self.has_errors |= facts.has_errors;
                     // `@click="save"` calls it just like `@click="save()"` does.
@@ -147,8 +184,12 @@ enum Piece {
     Close(Range<usize>),
     /// Anything to be read word by word: text, attribute names and plain values.
     Text(Range<usize>),
+    Comment(Range<usize>),
     /// An expression, or for an event also statements.
-    Code { range: Range<usize>, handler: bool },
+    Code {
+        range: Range<usize>,
+        handler: bool,
+    },
 }
 
 struct Tag {
@@ -213,6 +254,7 @@ impl<'a> Scanner<'a> {
         let mut depth = 1;
         while depth > 0 {
             let words = self.words();
+            let end = words.end;
             if !self.text[words.clone()].trim().is_empty() {
                 pieces.push(Piece::Text(words));
             }
@@ -221,6 +263,7 @@ impl<'a> Scanner<'a> {
                 self.code(range, false, &mut pieces);
             } else if self.eat("<!--") {
                 self.until("-->");
+                pieces.push(Piece::Comment(end..self.at));
             } else if self.eat("</") {
                 let name = self.take_while(|byte| !ends_name(byte));
                 self.until(">");

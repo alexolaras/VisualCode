@@ -10,8 +10,10 @@ mod locals;
 mod signature;
 mod source;
 mod surroundings;
+mod tokens;
 mod vue;
 
 pub use extract::{Alias, Decl, FileFacts, ImplHeader, Site, extract};
 pub use grammar::Grammar;
 pub use source::SourceFile;
+pub use tokens::Token;

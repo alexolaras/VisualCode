@@ -8,6 +8,7 @@ import {
   drawWires,
   finishFrameCheck,
   openFolder,
+  readCode,
   tidyUp,
   trace,
   trustFolder,
@@ -98,7 +99,15 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       if (!parent.current) {
         return;
       }
-      const map = await MapView.create(parent.current);
+      const read = async (ids: number[]) => {
+        try {
+          return await readCode(ids);
+        } catch (error) {
+          fail(error);
+          return ids.map(() => []);
+        }
+      };
+      const map = await MapView.create(parent.current, read);
       if (closed) {
         map.destroy();
         return;
@@ -162,6 +171,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
           version={version}
           note={note}
           onGo={(id) => view.current?.goTo(id)}
+          onRead={(id) => view.current?.read(id)}
           onProblem={fail}
         />
       )}

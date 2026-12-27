@@ -1,0 +1,154 @@
+---
+source: crates/plat-syntax/tests/tokens.rs
+expression: describe(file)
+---
+//! Inner docs belong to the file, not to the first item.
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+use std::collections::{self, HashMap as Map, hash_map::{Entry, *}};
+kkk                    kkkk          kk
+use crate::sink::Sink;
+kkk kkkkk
+use super::*;
+kkk kkkkk
+
+mod elsewhere;
+kkk
+
+/// A searcher.
+cccccccccccccccc
+///
+cccc
+/// Second paragraph.
+cccccccccccccccccccccc
+#[derive(Clone, Debug)]
+pub struct Searcher<'a, M: Matcher> {
+kkk kkkkkk tttttttt     t  ttttttt
+    /// The matcher.
+    ccccccccccccccccc
+    matcher: M,
+             t
+    pub(crate) lines: Vec<&'a str>, // not a doc comment
+    kkk kkkkk         ttt     ttt   cccccccccccccccccccc
+    seen: Map<String, usize>,
+          ttt tttttt  ttttt
+}
+
+struct Pair(u8, u16);
+kkkkkk tttt tt  ttt
+
+pub enum Outcome<T> {
+kkk kkkk ttttttt t
+    Found(T),
+          t
+    Missing { reason: String },
+                      tttttt
+    Skipped = 3,
+              n
+}
+
+pub trait Matcher: Clone + std::fmt::Debug + Into<String> {
+kkk kkkkk ttttttt  ttttt             ttttt   tttt tttttt
+    type Error;
+    kkkk ttttt
+    const LIMIT: usize = 10;
+    kkkkk        ttttt   nn
+    fn find(&self, text: &str) -> Option<usize>;
+    kk ffff  kkkk         ttt     tttttt ttttt
+    fn is_match(&self, text: &str) -> bool {
+    kk ffffffff  kkkk         ttt     tttt
+        self.find(text).is_some()
+        kkkk ffff       fffffff
+    }
+}
+
+impl<'a, M: Matcher> Searcher<'a, M> {
+kkkk     t  ttttttt  tttttttt     t
+    pub fn new(matcher: M) -> Self {
+    kkk kk fff          t     tttt
+        let lines = Vec::<&str>::with_capacity(Self::guess());
+        kkk         ttt    ttt   fffffffffffff       fffff
+        Searcher { matcher, lines, seen: Map::new() }
+        tttttttt                              fff
+    }
+
+    fn guess() -> usize {
+    kk fffff      ttttt
+        fn inner(x: usize) -> usize {
+        kk fffff    ttttt     ttttt
+            x + 1
+                n
+        }
+        inner(M::LIMIT)
+        fffff
+    }
+
+    #[inline]
+    async unsafe fn run(&mut self, sink: &mut dyn Sink) -> Result<(), M::Error> {
+    kkkkk kkkkkk kk fff      kkkk             kkk tttt     tttttt        ttttt
+        self.lines.clear();
+        kkkk       fffff
+        self.count = 0;
+        kkkk         n
+        self.count += 1;
+        kkkk          n
+        assert_eq!(self.guess(), helper::<u8>(1), "{}", format!("{}", sink.name()));
+        fffffffff  kkkk fffff             tt  n   ssss          ssss       ffff
+        println!("{x}", x = if (true) { some_fn (2) } else { (3, 4).0 });
+        fffffff  sssss      kk  kkkk    fffffff  n            n  n  n
+        Ok(())
+        ff
+    }
+}
+
+impl<M: Matcher> Drop for Searcher<'_, M> {
+kkkk t  ttttttt  tttt kkk tttttttt     t
+    fn drop(&mut self) {}
+    kk ffff      kkkk
+}
+
+impl From<std::io::Error> for Outcome<Pair> {
+kkkk tttt          ttttt  kkk ttttttt tttt
+    fn from(error: std::io::Error) -> Self {
+    kk ffff                 ttttt     tttt
+        Outcome::Missing { reason: error.to_string() }
+                 ttttttt                 fffffffff
+    }
+}
+
+impl From<fmt::Error> for Outcome<Pair> {
+kkkk tttt      ttttt  kkk ttttttt tttt
+    fn from(_: fmt::Error) -> Self {
+    kk ffff         ttttt     tttt
+        crate::util::missing()
+        kkkkk        fffffff
+    }
+}
+
+macro_rules! twice {
+kkkkkkkkkkkk fffff
+    ($e:expr) => {
+        kkkk
+        ($e, template_call($e))
+    };
+}
+
+static GLOBAL: usize = compute(1, 2);
+kkkkkk         ttttt   fffffff n  n
+const _: () = assert!(GLOBAL > 0);
+kkkkk         ffffff           n
+type Alias<T> = Outcome<Vec<T>>;
+kkkk ttttt t    ttttttt ttt t
+
+#[cfg(test)]
+mod tests {
+kkk
+    use super::*;
+    kkk kkkkk
+
+    #[test]
+    fn works() {
+    kk fffff
+        twice!(helper(1));
+        fffff  ffffff n
+    }
+}

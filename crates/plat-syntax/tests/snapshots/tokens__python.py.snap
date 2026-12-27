@@ -1,0 +1,86 @@
+---
+source: crates/plat-syntax/tests/tokens.rs
+expression: describe(file)
+---
+"""Module docs."""
+ssssssssssssssssss
+from __future__ import annotations
+kkkk            kkkkkk
+
+import os.path
+kkkkkk
+import numpy as np
+kkkkkk       kk
+from collections.abc import Iterable, Mapping as Map
+kkkk                 kkkkkk                   kk
+from .models import (
+kkkk         kkkkkk
+    User,
+    Group as Team,
+          kk
+)
+from . import *
+kkkk   kkkkkk
+
+LIMIT = 10
+        nn
+NAMES: list[str] = ["a", "b"]
+       tttt ttt     sss  sss
+type Pairs = list[tuple[str, int]]
+kkkk ttttt   tttt ttttt ttt  ttt
+
+
+def helper(x: int, *, flag: bool = False) -> str:
+kkk ffffff    ttt           tttt   kkkkk     ttt
+    """Docs of helper."""
+    sssssssssssssssssssss
+
+    def inner(y):
+    kkk fffff
+        return y
+        kkkkkk
+
+    return inner(str(x))
+    kkkkkk fffff fff
+
+
+@dataclass(frozen=True)
+ fffffffff        kkkk
+class Service(Base, abc.ABC, metaclass=Meta):
+kkkkk ttttttt tttt      ttt
+    """Docs of Service."""
+    ssssssssssssssssssssss
+
+    name: str
+          ttt
+    retries: int = 3
+             ttt   n
+    table = {}
+
+    def __init__(self, repo: Repo) -> None:
+    kkk ffffffff             tttt     kkkk
+        super().__init__()
+        fffff   ffffffff
+        self.repo = repo
+        self.count += 1
+                      n
+
+    @property
+     ffffffff
+    def url(self) -> str:
+    kkk fff          ttt
+        return os.path.join(self.name, f"{self.repo.url()}/x")
+        kkkkkk         ffff            ss           fff   sss
+
+    @functools.cache
+               fffff
+    async def fetch(self, ids: Iterable[int]) -> Map[str, User]:
+    kkkkk kkk fffff            tttttttt ttt      ttt ttt  tttt
+        return {u.name: u for u in await self.repo.many(ids)}
+        kkkkkk            kkk   kk kkkkk           ffff
+
+
+if __name__ == "__main__":
+kk             ssssssssss
+    Service(Repo()).fetch([1])
+    fffffff ffff    fffff  n

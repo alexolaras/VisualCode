@@ -12,6 +12,10 @@ export type Details = { name: string, kind: string,
  */
 signature: string, lines: number, 
 /**
+ * Whether [`read_code`] has something to show for it.
+ */
+hasCode: boolean, 
+/**
  * The blocks around it, outermost first, this time with its group.
  */
 around: Array<Around>, usedBy: Listing<Related>, 

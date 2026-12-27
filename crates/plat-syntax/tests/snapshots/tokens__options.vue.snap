@@ -1,0 +1,66 @@
+---
+source: crates/plat-syntax/tests/tokens.rs
+expression: describe(file)
+---
+<template>
+ tttttttt
+  <div class="card  wide" @click="open">
+   ttt                            ffff
+    <card-title :text="title()">{{ $t("card") }}</card-title>
+     tttttttttt        fffff       ff ssssss      tttttttttt
+    <button type=button @click.stop="count.value++">+</button>
+     tttttt                                            tttttt
+    <slot name="footer" :total="count" />
+     tttt
+  </div>
+    ttt
+</template>
+  tttttttt
+
+<script>
+import CardTitle from "./CardTitle.vue";
+kkkkkk           kkkk sssssssssssssssss
+import { save } from "../api.js";
+kkkkkk          kkkk sssssssssss
+
+export default {
+kkkkkk kkkkkkk
+    name: "InfoCard",
+          ssssssssss
+    components: { CardTitle },
+    props: { id: { type: Number, required: true } },
+                                           kkkk
+    data() {
+    ffff
+        return { count: { value: 0 } };
+        kkkkkk                   n
+    },
+    computed: {
+        title() {
+        fffff
+            return this.id.toString();
+            kkkkkk kkkk    ffffffff
+        },
+    },
+    watch: {
+        id: function (next) {
+        ff  kkkkkkkk
+            this.load(next);
+            kkkk ffff
+        },
+    },
+    methods: {
+        open() {
+        ffff
+            save(this.id);
+            ffff kkkk
+        },
+        load: async (id) => fetchCard(id),
+        ffff  kkkkk         fffffffff
+    },
+};
+</script>
+
+<i18n lang="json">
+{ "en": { "card": "<b>Card</b>" } }
+</i18n>

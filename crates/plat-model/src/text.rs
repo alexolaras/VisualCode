@@ -116,7 +116,7 @@ impl LineIndex {
     }
 
     /// The extent of a line, without its terminator.
-    fn line(&self, text: &str, line: u32) -> Span {
+    pub fn line(&self, text: &str, line: u32) -> Span {
         let end_of_text = text.len() as u32;
         let Some(&start) = self.starts.get(line as usize) else {
             return Span::new(end_of_text, end_of_text);
