@@ -77,12 +77,7 @@ impl Tally {
 
 /// The relations of a block. The most important ones come first.
 pub(crate) fn relations(graph: &Graph, references: &[Reference], id: NodeId) -> Relations {
-    // Containers come before their contents.
-    let mut is_inside: Vec<bool> = Vec::new();
-    for each in graph.ids() {
-        let parent = graph.node(each).parent;
-        is_inside.push(each == id || parent.is_some_and(|parent| is_inside[parent.index()]));
-    }
+    let is_inside = graph.is_inside(id);
     let is_inside = |id: NodeId| is_inside[id.index()];
     let bases = bases(graph, references, is_inside);
     let [mut used_by, mut behind, mut through, mut uses] =
@@ -170,7 +165,7 @@ mod tests {
 
     use super::*;
     use crate::references::{contains, tree};
-    use crate::wires;
+    use crate::{Wire, wires};
 
     proptest! {
         /// Whoever follows a wire on the map finds each of its references in the lists of both
@@ -195,11 +190,15 @@ mod tests {
                 fitting.map(Relation::count).sum()
             };
             let mut on_the_map = 0;
-            for wire in wires(&graph, &references).into_values().flatten() {
-                let [from, to] = [wire.from, wire.to].map(|id| relations(&graph, &references, id));
-                prop_assert_eq!(count(&from.uses, wire.to), wire.count);
-                prop_assert_eq!(count(&to.used_by, wire.from), wire.count);
-                on_the_map += wire.count;
+            for Wire { from, to, count: expected } in
+                wires(&graph, &references).into_values().flatten()
+            {
+                // The others only go on with these.
+                let Some((from, to)) = from.zip(to) else { continue };
+                let [start, end] = [from, to].map(|id| relations(&graph, &references, id));
+                prop_assert_eq!(count(&start.uses, to), expected);
+                prop_assert_eq!(count(&end.used_by, from), expected);
+                on_the_map += expected;
             }
             // All others lead from a block to something around it, or inside it.
             let is_nested = |reference: &&Reference| {

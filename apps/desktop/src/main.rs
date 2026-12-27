@@ -97,6 +97,7 @@ fn main() {
             project::undo_tidy_up,
             lookup::find_blocks,
             lookup::look_at,
+            lookup::trace,
             frame_check::finish_frame_check,
         ])
         .run(tauri::generate_context!())

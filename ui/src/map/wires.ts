@@ -1,4 +1,5 @@
-import { type Color, WIRE, WIRE_IN, WIRE_OUT } from './palette';
+import type { Traced } from '../generated/Traced';
+import { type Color, PIN, WIRE, WIRE_IN, WIRE_OUT, WIRE_OUTSIDE } from './palette';
 import { FINE, NONE, type Tile } from './tile';
 
 /** Straight strokes with a width and a color, one after the other. */
@@ -10,39 +11,50 @@ export interface Strokes {
   colors: number[];
 }
 
+/** The position of a wire in its tile, and how many of its references to draw. */
+type Part = readonly [wire: number, count: number];
+
 /** How much wider than its wire a dot is. */
 const DOT = 3;
+/** The same for a pin, where wires pass through the side of a container. */
+const PIN_DOT = 7;
 
 /**
- * What to draw for the wires of a scope: all of them, or only those of one block, in stronger colors.
+ * What to draw for all wires of a scope.
  *
  * Wires that share a line are one stroke, which is wider the more references it stands for. A dot
  * marks where they part. Without a dot, wires only cross.
  */
-export function strokes(tile: Tile, only?: number): Strokes {
-  const { wires } = tile;
+export function allStrokes(tile: Tile): Strokes {
   const strokes: Strokes = { segments: [], widths: [], colors: [] };
-  const draw = (color: Color, belongs: (from: number, to: number) => boolean) => {
-    const counts = new Float64Array(tile.linesBefore.length);
-    for (let wire = 0; wire < wires.length; wire += 4) {
-      const [from, to, count, line] = wires.subarray(wire, wire + 4);
-      if (belongs(from, to)) {
-        counts[line] += count;
-      }
-    }
-    trace(tile, counts, color, strokes);
-  };
-  if (only === undefined) {
-    draw(WIRE, () => true);
-  } else {
-    draw(WIRE_IN, (_, to) => to === only);
-    draw(WIRE_OUT, (from) => from === only);
+  const inside: Part[] = [];
+  const through: Part[] = [];
+  for (let wire = 0; wire < tile.wires.length / 4; wire++) {
+    const [from, to, count] = tile.wires.subarray(wire * 4);
+    (from === NONE || to === NONE ? through : inside).push([wire, count]);
   }
+  addStrokes(strokes, tile, through, WIRE_OUTSIDE, PIN);
+  addStrokes(strokes, tile, inside, WIRE);
   return strokes;
 }
 
-/** Follows wires back from their last lines. `counts` has how many references end at each line. */
-function trace({ lines, linesBefore }: Tile, counts: Float64Array, color: Color, out: Strokes) {
+/** What to draw for the references of one block, in stronger colors. */
+export function tracedStrokes(tile: Tile, traced: readonly Traced[]): Strokes {
+  const strokes: Strokes = { segments: [], widths: [], colors: [] };
+  const parts = (wanted: boolean) =>
+    traced.filter(({ isIn }) => isIn === wanted).map(({ wire, count }): Part => [wire, count]);
+  addStrokes(strokes, tile, parts(true), WIRE_IN);
+  addStrokes(strokes, tile, parts(false), WIRE_OUT);
+  return strokes;
+}
+
+function addStrokes(out: Strokes, tile: Tile, parts: readonly Part[], color: Color, pinColor = color) {
+  const { wires, linesBefore } = tile;
+  // How many references end at each line, and then how many run through it.
+  const counts = new Float64Array(linesBefore.length);
+  for (const [wire, count] of parts) {
+    counts[wires[wire * 4 + 3]] += count;
+  }
   const branches = new Uint32Array(counts.length);
   // Lines come after those that they continue, so this visits each one after all of its branches.
   for (let line = counts.length - 1; line >= 0; line--) {
@@ -52,20 +64,44 @@ function trace({ lines, linesBefore }: Tile, counts: Float64Array, color: Color,
       branches[before]++;
     }
   }
-  const add = (segment: number[], width: number) => {
+  const add = (segment: readonly number[], width: number, color: Color) => {
     out.segments.push(...segment);
     out.widths.push(width);
     out.colors.push(...color);
   };
+  const widthOf = (count: number) => 1 + Math.log2(count) / 2;
   counts.forEach((count, line) => {
     if (count > 0) {
-      const ends = Array.from(lines.subarray(line * 4, line * 4 + 4), (end) => end / FINE);
-      const width = 1 + Math.log2(count) / 2;
-      add(ends, width);
+      const ends = endsOf(tile, line);
+      add(ends, widthOf(count), color);
       if (branches[line] > 1) {
         const [x, y] = ends.slice(2);
-        add([x, y, x, y], width + DOT);
+        add([x, y, x, y], widthOf(count) + DOT, color);
       }
     }
   });
+  for (const end of [0, 1]) {
+    const through = parts.filter(([wire]) => wires[wire * 4 + end] === NONE);
+    if (through.length > 0) {
+      const [x, y] = pinOf(tile, through[0][0], end === 0);
+      const count = through.reduce((sum, [, count]) => sum + count, 0);
+      add([x, y, x, y], widthOf(count) + PIN_DOT, pinColor);
+    }
+  }
+}
+
+function endsOf({ lines }: Tile, line: number): number[] {
+  return Array.from(lines.subarray(line * 4, line * 4 + 4), (end) => end / FINE);
+}
+
+/** Where a wire passes through the side of the container: the left one if it comes in. */
+function pinOf(tile: Tile, wire: number, comesIn: boolean): readonly number[] {
+  const last = tile.wires[wire * 4 + 3];
+  let first = last;
+  while (tile.linesBefore[first] !== NONE) {
+    first = tile.linesBefore[first];
+  }
+  // Wires begin at whichever end they share with others. All blocks are between the two pins.
+  const [a, b] = [endsOf(tile, first).slice(0, 2), endsOf(tile, last).slice(2)];
+  return a[0] < b[0] === comesIn ? a : b;
 }

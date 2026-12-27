@@ -4,7 +4,7 @@
 
 #![allow(clippy::print_stdout, clippy::unwrap_used)]
 
-use plat_layout::{FINE, Size, route, seed};
+use plat_layout::{FINE, Pins, Size, route, seed};
 use serde_json::Value;
 
 fn main() {
@@ -20,7 +20,8 @@ fn main() {
     let wires: Vec<_> =
         scope["wires"].as_array().unwrap().iter().map(|w| (number(&w[0]), number(&w[1]))).collect();
     let layout = seed(&sizes, &wires);
-    let routes = route(&sizes, &layout.positions, &wires);
+    let ends: Vec<_> = wires.iter().map(|&(from, to)| (Some(from), Some(to))).collect();
+    let routes = route(&sizes, &layout.positions, &Pins::beside(layout.size), &ends);
 
     let Size { width, height } = layout.size;
     println!(

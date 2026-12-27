@@ -150,8 +150,9 @@ fn list_wires(folder: &Folder, answers: &Answers) -> String {
     let mut lines = Vec::new();
     for id in graph.ids() {
         for wire in wires.get(&id).into_iter().flatten() {
-            let [scope, from, to] = [id, wire.from, wire.to].map(|id| &graph.node(id).name);
-            lines.push(format!("{scope}: {from} -> {to} x{}", wire.count));
+            let name = |id| graph.node(id).name.as_str();
+            let [from, to] = [wire.from, wire.to].map(|end| end.map_or("outside", name));
+            lines.push(format!("{}: {from} -> {to} x{}", name(id), wire.count));
         }
     }
     lines.join("\n")
@@ -275,7 +276,12 @@ async fn a_server_that_fails_does_not_stop_the_others() {
     let mut broken = server(LangId::CSharp);
     broken.spec.program = "no-such-program".into();
     let answers = resolve(&folder, &[broken, server(LangId::TypeScript)], |_| {}).await;
-    assert_eq!(list_wires(&folder, &answers), "web: main.ts -> total.ts x2");
+    let expected = [
+        "web: main.ts -> total.ts x2",
+        "main.ts: shown -> outside x1",
+        "total.ts: outside -> total x2",
+    ];
+    assert_eq!(list_wires(&folder, &answers), expected.join("\n"));
     let health = health(&folder, &answers);
     assert!(health.warnings[0].starts_with("There are no wires for C#: cannot run"));
     assert!(health.resolved < health.references / 2, "{health:?}");

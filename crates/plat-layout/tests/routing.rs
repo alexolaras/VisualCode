@@ -7,11 +7,11 @@ mod fixtures;
 use std::collections::BTreeSet;
 
 use fixtures::{fingerprint, scopes};
-use plat_layout::quality::{clarity, crossings};
-use plat_layout::{FINE, Line, Place, Point, Routes, Size, anchored, route, seed};
+use plat_layout::quality::{Clarity, clarity, crossings};
+use plat_layout::{
+    Ends, FINE, Layout, Line, Pins, Place, Point, Routes, Size, anchored, route, seed,
+};
 use proptest::prelude::*;
-
-type Ends = Vec<(prop::sample::Index, prop::sample::Index)>;
 
 fn blocks() -> impl Strategy<Value = Vec<Size>> {
     let size =
@@ -19,8 +19,51 @@ fn blocks() -> impl Strategy<Value = Vec<Size>> {
     prop::collection::vec(size, 1..40)
 }
 
-fn wires(ends: &Ends, blocks: usize) -> Vec<(usize, usize)> {
-    ends.iter().map(|(from, to)| (from.index(blocks), to.index(blocks))).collect()
+type Picks = Vec<(prop::sample::Index, prop::sample::Index)>;
+
+fn picks(count: usize) -> impl Strategy<Value = Picks> {
+    prop::collection::vec(any::<(prop::sample::Index, prop::sample::Index)>(), 0..count)
+}
+
+/// Some of the wires come from outside, and some lead there.
+fn wires(picks: &Picks, blocks: usize) -> Vec<Ends> {
+    let end = |pick: &prop::sample::Index| Some(pick.index(blocks + 1)).filter(|&it| it < blocks);
+    let wires = picks.iter().map(|(from, to)| (end(from), end(to)));
+    wires.filter(|&wire| wire != (None, None)).collect()
+}
+
+/// How far the pins are away from the contents at the left, at the right and at the top.
+fn room() -> impl Strategy<Value = (i32, i32, i32)> {
+    (12..300, 12..300, -60..200)
+}
+
+fn pins(blocks: &[Size], positions: &[Point], (left, right, y): (i32, i32, i32)) -> Pins {
+    let Size { width, .. } = extent(blocks, positions);
+    Pins { left: Point { x: -left, y }, right: Point { x: width + right, y } }
+}
+
+/// The size of the whole scope.
+fn extent(blocks: &[Size], positions: &[Point]) -> Size {
+    let side = |far: fn(&Size, &Point) -> i32| {
+        blocks.iter().zip(positions).map(|(size, at)| far(size, at)).max().unwrap_or(0)
+    };
+    Size { width: side(|size, at| at.x + size.width), height: side(|size, at| at.y + size.height) }
+}
+
+fn between(wires: &[Ends]) -> Vec<(usize, usize)> {
+    wires.iter().filter_map(|&(from, to)| from.zip(to)).collect()
+}
+
+fn inside(wires: &[(usize, usize)]) -> Vec<Ends> {
+    wires.iter().map(|&(from, to)| (Some(from), Some(to))).collect()
+}
+
+/// The ways of wires that all stay in their scope, and how easy it is to follow them.
+fn draw(blocks: &[Size], positions: &[Point], wires: &[(usize, usize)]) -> (Routes, Clarity) {
+    let (pins, wires) = (Pins::beside(extent(blocks, positions)), inside(wires));
+    let routes = route(blocks, positions, &pins, &wires);
+    let clarity = clarity(blocks, positions, &wires, &routes);
+    (routes, clarity)
 }
 
 /// The lines of a wire, beginning at the block that its bundle shares.
@@ -35,29 +78,30 @@ fn way(routes: &Routes, wire: usize) -> Vec<Line> {
     way
 }
 
-/// Whether a wire touches a block where wires may: in the middle of one of its sides.
-fn is_at(point: Point, block: usize, blocks: &[Size], positions: &[Point]) -> bool {
-    let (at, size) = (positions[block], blocks[block]);
-    (point.x == at.x * FINE || point.x == (at.x + size.width) * FINE)
-        && point.y == (at.y + size.height / 2) * FINE
-}
-
 fn check(
     blocks: &[Size],
     positions: &[Point],
-    wires: &[(usize, usize)],
+    pins: &Pins,
+    wires: &[Ends],
 ) -> Result<Routes, TestCaseError> {
-    let routes = route(blocks, positions, wires);
+    let routes = route(blocks, positions, pins, wires);
     prop_assert_eq!(routes.wires.len(), wires.len());
+    // Wires leave in the middle of the right side, and enter in the middle of the left one.
+    let side = |block: usize, width: i32| {
+        let (at, size) = (positions[block], blocks[block]);
+        Point { x: at.x + width, y: at.y + size.height / 2 }
+    };
+    let fine = |Point { x, y }: Point| Point { x: x * FINE, y: y * FINE };
     for (index, &(from, to)) in wires.iter().enumerate() {
         let way = way(&routes, index);
         if from == to {
             prop_assert!(way.is_empty());
             continue;
         }
-        let (start, end) = (way[0].start, way[way.len() - 1].end);
-        let is = |point, block| is_at(point, block, blocks, positions);
-        prop_assert!(is(start, from) && is(end, to) || is(start, to) && is(end, from));
+        let start = fine(from.map_or(pins.left, |from| side(from, blocks[from].width)));
+        let end = fine(to.map_or(pins.right, |to| side(to, 0)));
+        let ends = (way[0].start, way[way.len() - 1].end);
+        prop_assert!(ends == (start, end) || ends == (end, start), "{:?}", ends);
         for pair in way.windows(2) {
             prop_assert_eq!(pair[0].end, pair[1].start);
         }
@@ -65,14 +109,12 @@ fn check(
             prop_assert!(line.start.x == line.end.x || line.start.y == line.end.y);
         }
     }
-    // So much is free around the contents of every container, but not more.
-    let side =
-        |far: fn(&Size, &Point) -> i32| blocks.iter().zip(positions).map(|(a, b)| far(a, b)).max();
-    let width = side(|size, at| at.x + size.width).unwrap_or(0);
-    let height = side(|size, at| at.y + size.height).unwrap_or(0);
+    // Next to the contents, there is room as far as the pins. Above and below, there is less.
+    let Size { height, .. } = extent(blocks, positions);
+    let (top, bottom) = ((pins.left.y - 2).min(-10), (pins.left.y + 2).max(height + 10));
     for Point { x, y } in routes.lines.iter().flat_map(|line| [line.start, line.end]) {
-        prop_assert!(-10 * FINE <= x && x <= (width + 10) * FINE);
-        prop_assert!(-10 * FINE <= y && y <= (height + 10) * FINE);
+        prop_assert!(pins.left.x * FINE <= x && x <= pins.right.x * FINE);
+        prop_assert!(top * FINE <= y && y <= bottom * FINE);
     }
     Ok(routes)
 }
@@ -82,14 +124,15 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(80))]
 
     #[test]
-    fn wires_never_run_through_blocks(blocks in blocks(), ends in prop::collection::vec(any::<(prop::sample::Index, prop::sample::Index)>(), 0..120)) {
-        let mut wires = wires(&ends, blocks.len());
-        let layout = seed(&blocks, &wires);
-        let routes = check(&blocks, &layout.positions, &wires)?;
-        prop_assert_eq!(clarity(&blocks, &layout.positions, &wires, &routes).hidden, 0);
+    fn wires_never_run_through_blocks(blocks in blocks(), picks in picks(120), room in room()) {
+        let mut wires = wires(&picks, blocks.len());
+        let Layout { positions, .. } = seed(&blocks, &between(&wires));
+        let pins = pins(&blocks, &positions, room);
+        let routes = check(&blocks, &positions, &pins, &wires)?;
+        prop_assert_eq!(clarity(&blocks, &positions, &wires, &routes).hidden, 0);
         // They come out of hash maps, so their order must not matter.
         wires.reverse();
-        let reversed = route(&blocks, &layout.positions, &wires);
+        let reversed = route(&blocks, &positions, &pins, &wires);
         prop_assert_eq!(reversed.lines, routes.lines);
         prop_assert!(reversed.wires.iter().rev().eq(&routes.wires));
     }
@@ -98,20 +141,21 @@ proptest! {
     #[test]
     fn every_wire_has_a_way_even_if_blocks_have_grown(
         blocks in blocks(),
-        ends in prop::collection::vec(any::<(prop::sample::Index, prop::sample::Index)>(), 0..60),
+        picks in picks(60),
+        room in room(),
         grown in prop::collection::vec((any::<prop::sample::Index>(), 0..200, 0..200), 0..6),
     ) {
-        let wires = wires(&ends, blocks.len());
-        let places: Vec<Place> =
-            seed(&blocks, &wires).positions.into_iter().map(Place::Here).collect();
+        let wires = wires(&picks, blocks.len());
+        let places = seed(&blocks, &between(&wires)).positions;
+        let places: Vec<Place> = places.into_iter().map(Place::Here).collect();
         let mut blocks = blocks;
         for (block, width, height) in grown {
             let block = block.index(blocks.len());
             blocks[block].width += width;
             blocks[block].height += height;
         }
-        let layout = anchored(&blocks, &places, &wires);
-        check(&blocks, &layout.positions, &wires)?;
+        let Layout { positions, .. } = anchored(&blocks, &places, &between(&wires));
+        check(&blocks, &positions, &pins(&blocks, &positions, room), &wires)?;
     }
 }
 
@@ -136,7 +180,7 @@ fn columns(rows: [usize; 2], lower: i32) -> (Vec<Size>, Vec<Point>) {
 fn all_wires_to_one_block_share_a_track() {
     let (blocks, positions) = columns([6, 1], 0);
     let wires: Vec<_> = (0..6).map(|from| (from, 6)).collect();
-    let routes = route(&blocks, &positions, &wires);
+    let (routes, _) = draw(&blocks, &positions, &wires);
     assert_eq!(tracks(&routes).len(), 1, "{routes:?}");
 }
 
@@ -144,12 +188,10 @@ fn all_wires_to_one_block_share_a_track() {
 fn wires_with_nothing_in_common_run_side_by_side() {
     let (blocks, positions) = columns([4, 4], 24);
     // Each one crosses all others, so all of them have to pass the same height.
-    let wires = [(0, 7), (1, 6), (2, 5), (3, 4)];
-    let routes = route(&blocks, &positions, &wires);
+    let (routes, clarity) = draw(&blocks, &positions, &[(0, 7), (1, 6), (2, 5), (3, 4)]);
     let tracks = Vec::from_iter(tracks(&routes));
     assert_eq!(tracks.len(), 4);
     assert!(tracks.windows(2).all(|pair| pair[1] - pair[0] == 8 * FINE), "{tracks:?}");
-    let clarity = clarity(&blocks, &positions, &wires, &routes);
     assert_eq!((clarity.crossings, clarity.shared), (6, 0));
 }
 
@@ -158,11 +200,11 @@ fn wires_with_nothing_in_common_run_side_by_side() {
 fn crowded_wires_move_closer_together() {
     let (blocks, positions) = columns([20, 20], 24);
     let wires: Vec<_> = (0..20).map(|block| (block, 39 - block)).collect();
-    let routes = route(&blocks, &positions, &wires);
+    let (routes, clarity) = draw(&blocks, &positions, &wires);
     let tracks = Vec::from_iter(tracks(&routes));
     assert_eq!(tracks.len(), 20);
     assert!(tracks[0] > 200 * FINE && tracks[19] < 264 * FINE, "{tracks:?}");
-    assert_eq!(clarity(&blocks, &positions, &wires, &routes).shared, 0);
+    assert_eq!(clarity.shared, 0);
 }
 
 /// One wire arrives at the height at which the other one leaves, both on the way down and up.
@@ -170,8 +212,8 @@ fn crowded_wires_move_closer_together() {
 fn a_wire_that_leaves_does_not_run_into_one_that_arrives() {
     let (blocks, positions) = columns([3, 3], 0);
     for wires in [[(0, 4), (1, 5)], [(1, 3), (2, 4)]] {
-        let routes = route(&blocks, &positions, &wires);
-        assert_eq!(clarity(&blocks, &positions, &wires, &routes).shared, 0, "{routes:?}");
+        let (routes, clarity) = draw(&blocks, &positions, &wires);
+        assert_eq!(clarity.shared, 0, "{routes:?}");
     }
 }
 
@@ -192,8 +234,7 @@ fn wires_make_room_for_those_that_cannot_move() {
     let all = (0..6).flat_map(|from| (0..6).map(move |to| (from, to)));
     let none = [(0, 1), (0, 2), (0, 3), (0, 5), (5, 1), (5, 2), (5, 3), (5, 4), (2, 1)];
     let wires: Vec<_> = all.filter(|wire| wire.0 != wire.1 && !none.contains(wire)).collect();
-    let routes = route(&blocks, &positions, &wires);
-    let clarity = clarity(&blocks, &positions, &wires, &routes);
+    let (_, clarity) = draw(&blocks, &positions, &wires);
     assert_eq!((clarity.shared, clarity.hidden), (0, 0));
 }
 
@@ -207,9 +248,8 @@ fn real_wires_are_easy_to_follow() {
     for scope in scopes() {
         let sizes = scope.sizes();
         let positions = seed(&sizes, &scope.wires).positions;
-        let routes = route(&sizes, &positions, &scope.wires);
+        let (routes, clarity) = draw(&sizes, &positions, &scope.wires);
         let straight = crossings(&sizes, &positions, &scope.wires);
-        let clarity = clarity(&sizes, &positions, &scope.wires, &routes);
         let length: i64 = routes.lines.iter().map(length).sum();
         let on_others = clarity.shared as f64 / length as f64;
         report += &format!(
@@ -234,6 +274,20 @@ fn length(line: &Line) -> i64 {
     i64::from((line.end.x - line.start.x).abs() + (line.end.y - line.start.y).abs())
 }
 
+/// What comes from outside, and what goes there, is the same for a reader as one more block on either
+/// side. Each side needs a single track for all of its wires.
+#[test]
+fn wires_from_outside_share_a_track() {
+    let (blocks, positions) = columns([6, 6], 0);
+    let into = (0..6).map(|block| (None, Some(block)));
+    let out_of = (6..12).map(|block| (Some(block), None));
+    let wires: Vec<Ends> = into.chain(out_of).collect();
+    let pins = pins(&blocks, &positions, (40, 40, 100));
+    let routes = route(&blocks, &positions, &pins, &wires);
+    let tracks = Vec::from_iter(tracks(&routes));
+    assert!(matches!(tracks[..], [left, right] if left < 0 && right > 464 * FINE), "{tracks:?}");
+}
+
 /// Two machines must draw the same map. CI runs this on all three platforms.
 ///
 /// If you change the algorithm on purpose, update the number. Nothing that people have saved
@@ -242,8 +296,12 @@ fn length(line: &Line) -> i64 {
 fn the_same_everywhere() {
     let ways = scopes().into_iter().flat_map(|scope| {
         let sizes = scope.sizes();
-        route(&sizes, &seed(&sizes, &scope.wires).positions, &scope.wires).lines
+        let Layout { positions, size, .. } = seed(&sizes, &scope.wires);
+        let mut wires = inside(&scope.wires);
+        let some = |step: usize| (0..sizes.len()).step_by(step).map(Some);
+        wires.extend(some(2).map(|to| (None, to)).chain(some(3).map(|from| (from, None))));
+        route(&sizes, &positions, &Pins::beside(size), &wires).lines
     });
     let points: Vec<Point> = ways.flat_map(|line| [line.start, line.end]).collect();
-    assert_eq!(fingerprint(&points), 0x95c9_33bf_f8f2_c657, "{:#x}", fingerprint(&points));
+    assert_eq!(fingerprint(&points), 0x5497_52db_cfc6_081f, "{:#x}", fingerprint(&points));
 }

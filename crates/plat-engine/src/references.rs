@@ -14,10 +14,12 @@ pub struct Reference {
 }
 
 /// All references from one block to another in the same scope, or from and to their contents.
+///
+/// `None` stands for whatever is outside of the scope. There is a pin for it on the container.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Wire {
-    pub from: NodeId,
-    pub to: NodeId,
+    pub from: Option<NodeId>,
+    pub to: Option<NodeId>,
     pub count: u32,
 }
 
@@ -116,16 +118,18 @@ fn kind(site: &Site, text: &str, graph: &Graph, from: NodeId, to: NodeId) -> Ref
     }
 }
 
-/// Draws each reference once: in the scope where it leads from one block to another.
+/// Draws each reference in every scope on its way: out of the containers around its start, from one
+/// block to another in the scope that has both, and into the containers around its end.
 ///
 /// A reference between a block and something inside it stays within that block, so there is
-/// no such scope.
-pub fn wires(graph: &Graph, references: &[Reference]) -> Wires {
-    let mut counts: BTreeMap<(NodeId, NodeId, NodeId), u32> = BTreeMap::new();
+/// nothing to draw.
+pub fn wires<'a>(graph: &Graph, references: impl IntoIterator<Item = &'a Reference>) -> Wires {
+    let mut counts: BTreeMap<Step, u32> = BTreeMap::new();
+    let mut way = Vec::new();
     for reference in references {
-        if let Some(ends) = lift(graph, reference.from, reference.to) {
-            *counts.entry(ends).or_default() += 1;
-        }
+        way.clear();
+        follow(graph, reference.from, reference.to, &mut way);
+        way.iter().for_each(|step| *counts.entry(*step).or_default() += 1);
     }
     let mut wires = Wires::new();
     for ((scope, from, to), count) in counts {
@@ -134,16 +138,29 @@ pub fn wires(graph: &Graph, references: &[Reference]) -> Wires {
     wires
 }
 
-/// The innermost block around both, and the blocks directly inside it on the way to each.
-fn lift(graph: &Graph, from: NodeId, to: NodeId) -> Option<(NodeId, NodeId, NodeId)> {
+/// A scope on the way of a reference, and the blocks that it leads from and to there.
+type Step = (NodeId, Option<NodeId>, Option<NodeId>);
+
+/// Adds all steps from one block to another. There are none if one is inside the other.
+fn follow(graph: &Graph, from: NodeId, to: NodeId, way: &mut Vec<Step>) {
+    let start = way.len();
     let (mut a, mut b) = ((from, None), (to, None));
     // Containers come before their contents, so the later of two different blocks cannot contain
     // the earlier one.
     while a.0 != b.0 {
-        let later = if a.0 > b.0 { &mut a } else { &mut b };
-        *later = (graph.node(later.0).parent?, Some(later.0));
+        let is_out = a.0 > b.0;
+        let (id, inner) = if is_out { a } else { b };
+        // Only the workspace has no container, and it is the first of all.
+        let Some(parent) = graph.node(id).parent else { break };
+        if inner.is_some() {
+            way.push(if is_out { (id, inner, None) } else { (id, None, inner) });
+        }
+        *(if is_out { &mut a } else { &mut b }) = (parent, Some(id));
     }
-    Some((a.0, a.1?, b.1?))
+    match (a.1, b.1) {
+        (Some(_), Some(_)) => way.push((a.0, a.1, b.1)),
+        _ => way.truncate(start),
+    }
 }
 
 #[cfg(test)]
@@ -174,24 +191,29 @@ mod tests {
     }
 
     proptest! {
+        /// Whoever follows a reference finds a part of it in every container on the way, and nowhere
+        /// else.
         #[test]
-        fn a_wire_is_drawn_where_its_ends_part(
+        fn a_reference_is_a_wire_in_every_scope_on_its_way(
             graph in tree(),
             ends in any::<(prop::sample::Index, prop::sample::Index)>(),
         ) {
             let count = graph.ids().count();
             let (from, to) = (NodeId(ends.0.index(count) as u32), NodeId(ends.1.index(count) as u32));
-            let nested = contains(&graph, from, to) || contains(&graph, to, from);
+            let is_nested = contains(&graph, from, to) || contains(&graph, to, from);
             let wires = wires(&graph, &[Reference { from, to, kind: RefKind::Call }]);
-            prop_assert_eq!(wires.is_empty(), nested);
-            for (scope, wires) in wires {
-                let [Wire { from: start, to: end, count: 1 }] = wires[..] else {
-                    panic!("one reference is one wire, not {wires:?}");
+            for scope in graph.ids() {
+                // The block in this scope that is one of the ends, or has it inside.
+                let inner = |end| {
+                    graph.children(scope).iter().copied().find(|&id| contains(&graph, id, end))
                 };
-                prop_assert_ne!(start, end);
-                prop_assert_eq!(graph.node(start).parent, Some(scope));
-                prop_assert_eq!(graph.node(end).parent, Some(scope));
-                prop_assert!(contains(&graph, start, from) && contains(&graph, end, to));
+                let (start, end) = (inner(from), inner(to));
+                let expected = if is_nested || start == end {
+                    vec![]
+                } else {
+                    vec![Wire { from: start, to: end, count: 1 }]
+                };
+                prop_assert_eq!(wires.get(&scope).cloned().unwrap_or_default(), expected);
             }
         }
     }

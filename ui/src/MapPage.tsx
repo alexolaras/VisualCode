@@ -9,6 +9,7 @@ import {
   finishFrameCheck,
   openFolder,
   tidyUp,
+  trace,
   trustFolder,
   undoTidyUp,
 } from './host';
@@ -128,6 +129,13 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       countUntidy().then(setUntidy, () => {});
     }
   }, [settled]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new map has other wires
+  useEffect(() => {
+    if (selected !== undefined) {
+      trace(selected).then((traced) => view.current?.trace(selected, traced), fail);
+    }
+  }, [selected, version, fail]);
 
   const attempt = (work: Promise<unknown>) => work.catch(fail);
   const trust = () => attempt(trustFolder().then(() => findWires()));

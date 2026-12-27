@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { NONE, nameOf, readTiles } from './tile';
+import { countWires, NONE, nameOf, readTiles } from './tile';
 
 // Written by the Rust side, in crates/plat-model/tests/scene.rs.
 const bytes = readFileSync(new URL('../../../fixtures/scene/tiles.bin', import.meta.url));
@@ -16,9 +16,10 @@ test('reads what the engine writes', () => {
   expect([...first.titles]).toEqual([32, 32]);
   expect([...first.styles]).toEqual([1, 2]);
   expect([...first.ids]).toEqual([8, 9]);
-  expect([...first.wires]).toEqual([0, 1, 3, 1]);
-  expect([...first.lines]).toEqual([1472, 96, 1601, 96, 1601, 96, 1984, 96]);
-  expect([...first.linesBefore]).toEqual([NONE, 0]);
+  expect([...first.wires]).toEqual([NONE, 0, 2, 2, 0, 1, 3, 1]);
+  expect(countWires(first)).toBe(1);
+  expect([...first.lines]).toEqual([1472, 96, 1601, 96, 1601, 96, 1984, 96, -96, 96, 0, 96]);
+  expect([...first.linesBefore]).toEqual([NONE, 0, NONE]);
   expect([nameOf(first, 0), nameOf(first, 1)]).toEqual(['main', 'größe→']);
 
   expect(second).toMatchObject({ id: 8, parent: 7, x: 12.5, y: 30.25, scale: 0.1 });

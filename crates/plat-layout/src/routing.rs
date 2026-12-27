@@ -1,5 +1,8 @@
 //! Finds the way of each wire around the blocks of a scope.
 //!
+//! Wires leave a block on its right and enter one on its left, so everyone can see who uses whom.
+//! Some go on outside of the scope. They pass through a pin on either side of the container.
+//!
 //! Wires that begin at the same block run together until they part, like the branches of a tree, and
 //! so do wires that end at the same block. Such a tree is a bundle. Every wire is in exactly one.
 //!
@@ -18,16 +21,39 @@ pub const FINE: i32 = 8;
 
 /// How far wires keep away from blocks if there is room.
 const DISTANCE: i32 = 12;
-/// How far they may leave the scope. That much is free around the contents of a container.
+/// How far they may leave the scope at the top and at the bottom.
 const OUTSIDE: i32 = 10;
+/// How far they stay away from the block around the scope.
+const INSIDE: i32 = 2;
 /// What a corner costs, in units of length.
 const CORNER: u64 = 48;
 /// What it costs to run where another bundle has to be, for each line of the grid that is crossed.
+/// The length counts twice there.
 const TAKEN: u64 = 2 * CORNER;
 /// What it costs to cross another bundle.
 const CROSS: u64 = 12;
 /// Costs are counted this much finer than lengths, to settle what would else be a tie.
 const TIE: u64 = 64;
+
+/// The blocks that a wire leads from and to. `None` stands for whatever is outside of the scope.
+pub type Ends = (Option<usize>, Option<usize>);
+
+/// Where wires pass through the sides of the block around a scope: on the left those that come in,
+/// and on the right those that go out. There must be some room between these and all blocks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Pins {
+    pub left: Point,
+    pub right: Point,
+}
+
+impl Pins {
+    /// For contents of this size with nothing around them.
+    pub fn beside(contents: Size) -> Pins {
+        let y = contents.height / 2;
+        let right = Point { x: contents.width + OUTSIDE, y };
+        Pins { left: Point { x: -OUTSIDE, y }, right }
+    }
+}
 
 /// The ways of all wires in a scope.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -52,17 +78,24 @@ pub struct Line {
 ///
 /// # Panics
 /// If a wire refers to a block that does not exist.
-pub fn route(blocks: &[Size], positions: &[Point], wires: &[(usize, usize)]) -> Routes {
+pub fn route(blocks: &[Size], positions: &[Point], pins: &Pins, wires: &[Ends]) -> Routes {
     let areas: Vec<Area> =
         blocks.iter().zip(positions).map(|(size, at)| Area::new(*at, *size)).collect();
-    let grid = Grid::new(&areas);
-    let families = bundles(areas.len(), wires);
+    let bounds = Area::with_room_for_wires(&areas, pins);
+    // From here on, a pin is a block without any size.
+    let (left, right) = (areas.len(), areas.len() + 1);
+    let areas = [areas, [pins.left, pins.right].map(|at| Area::new(at, Size::default())).to_vec()];
+    let areas = areas.concat();
+    let wires: Vec<(usize, usize)> =
+        wires.iter().map(|(from, to)| (from.unwrap_or(left), to.unwrap_or(right))).collect();
+    let grid = Grid::new(&areas, bounds);
+    let families = bundles(areas.len(), &wires);
     let crossings = grid.xs.len() * grid.ys.len();
     let mut used =
         Used { lanes: vec![false; crossings], straight: [vec![0; crossings], vec![0; crossings]] };
     let mut bundles: Vec<Bundle> = families
         .iter()
-        .map(|(&Hub { block: hub, .. }, others)| {
+        .map(|(&hub, others)| {
             let tree = grid.tree(hub, others, &used);
             let bundle = Bundle { hub, others, tree, grid: &grid, areas: &areas };
             bundle.use_up(&mut used);
@@ -74,9 +107,8 @@ pub fn route(blocks: &[Size], positions: &[Point], wires: &[(usize, usize)]) -> 
     bundles.iter_mut().for_each(|bundle| bundle.add_runs(&mut runs));
     // Heights first. After that, it is known which wires pass each other between two columns.
     let obstacles: Vec<_> = areas.iter().map(|area| area.fine()).collect();
-    let bounds = grid.bounds.fine();
-    spread(&mut runs, false, &obstacles, bounds);
-    spread(&mut runs, true, &obstacles, bounds);
+    spread(&mut runs, false, &obstacles, bounds.fine());
+    spread(&mut runs, true, &obstacles, bounds.fine());
 
     let mut lines = Vec::new();
     let mut ends = BTreeMap::new();
@@ -132,22 +164,26 @@ impl Area {
         Area { left: at.x, top: at.y, right: at.x + size.width, bottom: at.y + size.height }
     }
 
+    /// What is around some blocks, where wires may go too.
+    fn with_room_for_wires(blocks: &[Area], pins: &Pins) -> Area {
+        let height = blocks.iter().map(|area| area.bottom).max().unwrap_or(0);
+        // If the contents are low and wide, pins can be above them.
+        let heights = [pins.left.y, pins.right.y];
+        let top = heights.iter().map(|y| y - INSIDE).fold(-OUTSIDE, i32::min);
+        let bottom = heights.iter().map(|y| y + INSIDE).fold(height + OUTSIDE, i32::max);
+        Area { left: pins.left.x, top, right: pins.right.x, bottom }
+    }
+
     fn fine(self) -> Area {
         let Area { left, top, right, bottom } = self;
         let [left, top, right, bottom] = [left, top, right, bottom].map(|side| side * FINE);
         Area { left, top, right, bottom }
     }
 
-    /// Where wires leave and enter, on either side.
+    /// Where wires leave on the right, and enter on the left.
     fn middle(self) -> i32 {
         (self.top + self.bottom) / 2
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Side {
-    Left,
-    Right,
 }
 
 /// Lines on which wires may run, and where blocks are in the way.
@@ -162,8 +198,8 @@ struct Grid {
     /// Whether a block is on the way from each crossing to the next one to the right, and to the
     /// next one below.
     blocked: [Vec<bool>; 2],
-    /// Where a wire that leaves each block to the left or right first meets the grid. `None` if
-    /// another block is too close.
+    /// Where the wires that enter each block come from the grid, and where those that leave it get
+    /// there. `None` if another block is too close.
     doors: Vec<[Option<usize>; 2]>,
 }
 
@@ -176,25 +212,21 @@ struct Step {
 }
 
 impl Grid {
-    fn new(areas: &[Area]) -> Grid {
-        let width = areas.iter().map(|area| area.right).max().unwrap_or(0);
-        let height = areas.iter().map(|area| area.bottom).max().unwrap_or(0);
-        let bounds = Area {
-            left: -OUTSIDE,
-            top: -OUTSIDE,
-            right: width + OUTSIDE,
-            bottom: height + OUTSIDE,
-        };
+    fn new(areas: &[Area], bounds: Area) -> Grid {
         let within = |low: i32, high: i32, mut lines: Vec<i32>| {
-            lines.iter_mut().for_each(|line| *line = (*line).clamp(low + 2, high - 2));
+            lines.iter_mut().for_each(|line| *line = (*line).clamp(low + INSIDE, high - INSIDE));
             lines.sort_unstable();
             lines.dedup();
             lines
         };
-        let left = areas.iter().map(|area| area.left - DISTANCE);
-        let xs = within(bounds.left, bounds.right, left.chain([bounds.right]).collect());
-        let beside = |area: &Area| [area.top - DISTANCE, area.middle(), area.bottom + DISTANCE];
-        let ys = within(bounds.top, bounds.bottom, areas.iter().flat_map(beside).collect());
+        // Pins need no space around them.
+        let blocks = || areas.iter().filter(|area| area.left < area.right);
+        let last = blocks().map(|area| area.right).max().unwrap_or(0) + DISTANCE;
+        let left = blocks().map(|area| area.left - DISTANCE);
+        let xs = within(bounds.left, bounds.right, left.chain([last]).collect());
+        let beside = blocks().flat_map(|area| [area.top - DISTANCE, area.bottom + DISTANCE]);
+        let ys = beside.chain(areas.iter().map(|area| area.middle())).collect();
+        let ys = within(bounds.top, bounds.bottom, ys);
 
         let mut blocked = [vec![false; xs.len() * ys.len()], vec![false; xs.len() * ys.len()]];
         let position = |lines: &[i32], at: i32| lines.partition_point(|&line| line < at);
@@ -218,26 +250,27 @@ impl Grid {
             }
         }
 
-        let door = |area: &Area, side: Side| {
+        let door = |area: &Area, is_start: bool| {
             let y = area.middle();
-            let (x, from, to) = match side {
-                Side::Right => {
-                    let x = position(&xs, area.right + 1);
-                    (x, area.right, *xs.get(x)?)
-                }
-                Side::Left => {
-                    let x = position(&xs, area.left).checked_sub(1)?;
-                    (x, xs[x], area.left)
-                }
+            let (x, from, to) = if is_start {
+                let x = position(&xs, area.right + 1);
+                (x, area.right, *xs.get(x)?)
+            } else {
+                let x = position(&xs, area.left).checked_sub(1)?;
+                (x, xs[x], area.left)
             };
             let is_free = !areas.iter().any(|other| {
                 other.left < to && from < other.right && other.top < y && y < other.bottom
             });
             is_free.then(|| position(&ys, y) * xs.len() + x)
         };
-        let doors =
-            areas.iter().map(|area| [door(area, Side::Left), door(area, Side::Right)]).collect();
+        let doors = areas.iter().map(|area| [false, true].map(|side| door(area, side))).collect();
         Grid { bounds, xs, ys, blocked, doors }
+    }
+
+    /// Where wires that start or end at a block meet the grid.
+    fn door(&self, block: usize, is_start: bool) -> Option<usize> {
+        self.doors[block][usize::from(is_start)]
     }
 
     fn at(&self, crossing: usize) -> Point {
@@ -266,21 +299,22 @@ impl Grid {
     }
 
     /// The shortest ways from one block to some others.
-    fn tree(&self, hub: usize, others: &[usize], used: &Used) -> Tree {
+    fn tree(&self, hub: Hub, others: &[usize], used: &Used) -> Tree {
         // Each crossing counts twice: once for wires that arrive sideways, and once for those that
         // arrive from above or below.
         let mut steps: Vec<Option<Step>> = vec![None; 2 * self.xs.len() * self.ys.len()];
         let mut queue = BinaryHeap::new();
-        for door in self.doors[hub].into_iter().flatten() {
+        if let Some(door) = self.door(hub.block, hub.is_start) {
             steps[2 * door] = Some(Step { cost: 0, from: 2 * door });
             queue.push(Reverse((0, 2 * door)));
         }
         let mut wanted: Vec<bool> = vec![false; self.xs.len() * self.ys.len()];
         let mut left = 0;
-        for door in others.iter().flat_map(|&other| self.doors[other]).flatten() {
+        let door = |&other: &usize| self.door(other, !hub.is_start);
+        for door in others.iter().filter_map(door) {
             left += usize::from(!std::mem::replace(&mut wanted[door], true));
         }
-        let middle = self.doors[hub].into_iter().flatten().next().map_or(0, |door| self.at(door).x);
+        let middle = self.door(hub.block, hub.is_start).map_or(0, |door| self.at(door).x);
         let width = (self.bounds.right - self.bounds.left).max(1);
         while let Some(Reverse((cost, state))) = queue.pop() {
             if left == 0 {
@@ -311,7 +345,7 @@ impl Grid {
                     cost += CORNER * TIE;
                 }
                 if !is_vertical && used.lanes[to.min(crossing)] {
-                    cost += TAKEN * TIE;
+                    cost += (TAKEN + length) * TIE;
                 }
                 let next = 2 * to + usize::from(is_vertical);
                 if steps[next].is_none_or(|step| cost < step.cost) {
@@ -324,7 +358,7 @@ impl Grid {
     }
 
     /// Joins the ways to each block into a tree.
-    fn grow(&self, hub: usize, others: &[usize], steps: &[Option<Step>]) -> Tree {
+    fn grow(&self, hub: Hub, others: &[usize], steps: &[Option<Step>]) -> Tree {
         let mut tree = Tree::default();
         for &other in others {
             // Wires arrive sideways. If not, there is one more corner.
@@ -334,8 +368,7 @@ impl Grid {
                     steps[2 * door + 1].map(|step| (step.cost + CORNER * TIE, 2 * door + 1));
                 [sideways, upright].into_iter().flatten().min()
             };
-            let doors = self.doors[other].into_iter().flatten().filter_map(arrival);
-            let Some((_, last)) = doors.min() else {
+            let Some((_, last)) = self.door(other, !hub.is_start).and_then(arrival) else {
                 tree.leaves.push(None);
                 continue;
             };
@@ -356,11 +389,8 @@ impl Grid {
             }
             tree.leaves.push(Some(last / 2));
         }
-        // The hub has up to two sides. Wires begin at the ones that are in use.
-        let doors = self.doors[hub].into_iter().flatten();
-        tree.roots = doors
-            .filter(|door| tree.nodes.get(door).is_some_and(|it| it.before.is_none()))
-            .collect();
+        let door = self.door(hub.block, hub.is_start);
+        tree.root = door.filter(|door| tree.nodes.contains_key(door));
         tree
     }
 }
@@ -386,8 +416,8 @@ fn way(steps: &[Option<Step>], last: usize) -> Vec<usize> {
 struct Tree {
     /// By crossing.
     nodes: BTreeMap<usize, TreeNode>,
-    /// Where wires from the hub enter the grid.
-    roots: Vec<usize>,
+    /// Where the hub meets the grid. `None` if there is no way to any other block.
+    root: Option<usize>,
     /// Where the wire to each of the other blocks leaves it. `None` if there is no way.
     leaves: Vec<Option<usize>>,
 }
@@ -414,7 +444,7 @@ struct Used {
 
 /// One bundle with what it is about.
 struct Bundle<'a> {
-    hub: usize,
+    hub: Hub,
     others: &'a [usize],
     tree: Tree,
     grid: &'a Grid,
@@ -431,7 +461,7 @@ impl Bundle<'_> {
             runs.push(Run { is_vertical: axis == VERTICAL, at, ..Run::default() });
             runs.len() - 1
         };
-        let mut next = self.tree.roots.clone();
+        let mut next = Vec::from_iter(self.tree.root);
         let mut order = Vec::new();
         while let Some(crossing) = next.pop() {
             order.push(crossing);
@@ -498,7 +528,7 @@ impl Bundle<'_> {
 
     /// The blocks of this bundle, with the crossing at the door that their wires take.
     fn ports(&self) -> Vec<(usize, usize)> {
-        let hub = self.tree.roots.iter().map(|&crossing| (self.hub, crossing));
+        let hub = self.tree.root.map(|crossing| (self.hub.block, crossing)).into_iter();
         let others = self.others.iter().zip(&self.tree.leaves);
         hub.chain(others.filter_map(|(&other, &crossing)| Some((other, crossing?)))).collect()
     }
@@ -534,8 +564,8 @@ impl Bundle<'_> {
         };
         let mut last = vec![None; self.others.len()];
         let mut next: Vec<(usize, usize, Point, Option<u32>)> = Vec::new();
-        for &root in self.tree.roots.iter().rev() {
-            next.push((root, HORIZONTAL, self.port(self.hub, root), None));
+        if let Some(root) = self.tree.root {
+            next.push((root, HORIZONTAL, self.port(self.hub.block, root), None));
         }
         while let Some((crossing, axis, start, before)) = next.pop() {
             let node = &self.tree.nodes[&crossing];
@@ -574,21 +604,27 @@ impl Bundle<'_> {
     /// Blocks can touch, and then there may be no way between them. Such a wire passes behind the
     /// blocks in between.
     fn draw_behind(&self, other: usize, lines: &mut Vec<Line>) -> u32 {
-        let (hub, other) = (self.areas[self.hub], self.areas[other]);
-        let is_forward = hub.right <= other.left;
-        let (start, end) =
-            if is_forward { (hub.right, other.left) } else { (hub.left, other.right) };
-        let turn = if is_forward { start + DISTANCE } else { start - DISTANCE };
-        let points = [
-            Point { x: start, y: hub.middle() },
-            Point { x: turn, y: hub.middle() },
-            Point { x: turn, y: other.middle() },
-            Point { x: end, y: other.middle() },
-        ];
-        let points = points.map(|Point { x, y }| Point { x: x * FINE, y: y * FINE });
-        let first = lines.len() as u32;
+        // From left to right, whichever of the two is the hub.
+        let ends = [self.areas[self.hub.block], self.areas[other]];
+        let [from, to] = if self.hub.is_start { ends } else { [ends[1], ends[0]] };
+        let (start, end) = (from.right, to.left);
+        let mut points = vec![(start, from.middle()), (start + DISTANCE, from.middle())];
+        if start > end {
+            // It has to go back in between.
+            let height = (from.middle() + to.middle()) / 2;
+            points.extend([(start + DISTANCE, height), (end - DISTANCE, height)]);
+            points.push((end - DISTANCE, to.middle()));
+        } else {
+            points.push((start + DISTANCE, to.middle()));
+        }
+        points.push((end, to.middle()));
+        if !self.hub.is_start {
+            points.reverse();
+        }
+        let points: Vec<Point> =
+            points.into_iter().map(|(x, y)| Point { x: x * FINE, y: y * FINE }).collect();
         for (index, ends) in points.windows(2).enumerate() {
-            let before = (index > 0).then(|| first + index as u32 - 1);
+            let before = (index > 0).then(|| lines.len() as u32 - 1);
             lines.push(Line { start: ends[0], end: ends[1], before });
         }
         lines.len() as u32 - 1

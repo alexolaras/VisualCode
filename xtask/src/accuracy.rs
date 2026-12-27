@@ -7,7 +7,7 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, ensure};
 use plat_engine::{Folder, Graph, LanguageServer, Links, Places, Progress};
 use plat_lsp::{Answer, Joined, Location, Place, RelPath, join};
-use plat_model::{LangId, RefKind, Span};
+use plat_model::{LangId, RefKind, Span, TileWire};
 use plat_syntax::SourceFile;
 
 use crate::answer_key::AnswerKey;
@@ -95,11 +95,13 @@ async fn check(repo: &Repo) -> Result<bool> {
     let references = plat_engine::references(&folder, &graph, &links);
     let wires = plat_engine::wires(&graph, &references);
     let tiles = plat_engine::scene(&graph, &wires, &Places::default());
+    // The others only go on with these in the containers around their ends.
+    let is_between = |wire: &&TileWire| wire.from.is_some() && wire.to.is_some();
     println!(
         "  {} references between {} blocks, drawn as {} wires in {} scopes, placed in {:.2?}",
         references.len(),
         graph.ids().count(),
-        tiles.iter().map(|tile| tile.wires.len()).sum::<usize>(),
+        tiles.iter().map(|tile| tile.wires.iter().filter(is_between).count()).sum::<usize>(),
         tiles.len(),
         started.elapsed(),
     );

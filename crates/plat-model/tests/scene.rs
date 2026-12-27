@@ -30,10 +30,14 @@ fn packs_tiles_the_way_the_view_reads_them() {
         width: 432,
         height: 40,
         blocks: vec![block(8, 0, "main", 1), block(9, 248, "größe→", 2)],
-        wires: vec![TileWire { from: 0, to: 1, count: 3, line: 1 }],
+        wires: vec![
+            TileWire { from: None, to: Some(0), count: 2, line: 2 },
+            TileWire { from: Some(0), to: Some(1), count: 3, line: 1 },
+        ],
         lines: vec![
             TileLine { ends: [1472, 96, 1601, 96], before: None },
             TileLine { ends: [1601, 96, 1984, 96], before: Some(0) },
+            TileLine { ends: [-96, 96, 0, 96], before: None },
         ],
     };
     let second = Tile {

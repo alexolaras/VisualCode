@@ -6,8 +6,8 @@ Every wire on the map comes from a compiler's own understanding of the code, not
 **Status: early development.** The window opens a folder with C#, TypeScript, JavaScript or Vue code, or a mix of them,
 and draws its map, with wires. When you open the folder again, the map is there at once, and every block is where it
 was. Large classes and folders are divided into groups, such as `get… methods` or `A–F files`. Wires run in the gaps
-between blocks, so you can follow each one. You can find any block by its name, and see what uses it and what it uses.
-You cannot read or search the code itself yet.
+between blocks and on into each container, so you can follow each one to the function it is about. You can find any
+block by its name, and see what uses it and what it uses. You cannot read or search the code itself yet.
 
 ## What works today
 
@@ -43,8 +43,12 @@ we lose nothing, not that the compiler is right.
 | Find a block | **Ctrl+F**, or **⌘F** on a Mac, then a part of its name, or `gEAC` for `getElementAbsoluteCoords`, or `App.render` for a method of a class |
 | See what depends on a block | Click it. The list on the left has all users, and a click on one of them flies there |
 
-Wires of one block run together until they part. A dot marks where they do, and without one they only cross. If you
-click a block, green wires lead to those who use it, and orange ones to what it uses.
+On the left of a block are the wires of those who use it, and on the right those to what it uses. Wires of one block run
+together until they part. A dot marks where they do, and without one they only cross. The larger dots on the sides of
+packages, files and classes are pins: wires go on through them to what they are about.
+
+If you click a block, green wires lead to those who use it, and orange ones to what it uses, all the way to the other
+end.
 
 For a package, a folder or a class, the lists have everything that leads in or out, with the blocks inside that it is
 about. That is how to see which calls a wire on the map stands for.

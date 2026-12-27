@@ -119,6 +119,37 @@ pub(crate) fn look_at(id: u32, current: State<'_, Current>) -> Result<Option<Det
     }))
 }
 
+/// References of a selected block on a part of their way.
+#[derive(Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub(crate) struct Traced {
+    /// The container that the wire is in.
+    scope: u32,
+    /// Its position among the wires there.
+    wire: u32,
+    /// How many of its references begin or end in the block.
+    count: u32,
+    /// Whether they lead to the block, and not away from it.
+    is_in: bool,
+}
+
+/// The wires between a block and whatever uses it or is used by it, on their whole way. There are
+/// none for a block that is not on the map any more.
+#[tauri::command(async)]
+pub(crate) fn trace(id: u32, current: State<'_, Current>) -> Result<Vec<Traced>, String> {
+    let map = current.map()?;
+    let id = map.graph().ids().nth(id as usize);
+    let traced = id.map(|id| map.trace(id)).unwrap_or_default();
+    let traced = traced.into_iter().map(|it| Traced {
+        scope: it.scope.0,
+        wire: it.wire,
+        count: it.count,
+        is_in: it.is_in,
+    });
+    Ok(traced.collect())
+}
+
 impl Listed {
     fn new(graph: &Graph, id: NodeId) -> Listed {
         let around = successors(graph.container(id), |&id| graph.container(id));

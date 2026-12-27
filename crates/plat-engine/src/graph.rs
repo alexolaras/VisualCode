@@ -209,6 +209,16 @@ impl Graph {
         &self.children[id.index()]
     }
 
+    /// For each block, whether it is this one or somewhere inside it.
+    pub(crate) fn is_inside(&self, id: NodeId) -> Vec<bool> {
+        let mut is_inside: Vec<bool> = Vec::with_capacity(self.nodes.len());
+        // Containers come before their contents.
+        for (each, node) in self.ids().zip(&self.nodes) {
+            is_inside.push(each == id || node.parent.is_some_and(|it| is_inside[it.index()]));
+        }
+        is_inside
+    }
+
     pub fn ids(&self) -> impl Iterator<Item = NodeId> + use<> {
         (0..self.nodes.len() as u32).map(NodeId)
     }

@@ -9,9 +9,10 @@ use crate::groups::{self, is_outgrown};
 use crate::relations::{Relations, relations};
 use crate::scene::untidy;
 use crate::setup::setup;
+use crate::trace::trace;
 use crate::{
-    Answers, Folder, Graph, Health, LanguageServer, Links, Places, Progress, Reference, references,
-    resolve, scene, wires,
+    Answers, Folder, Graph, Health, LanguageServer, Links, Places, Progress, Reference, Traced,
+    references, resolve, scene, wires,
 };
 
 /// The map of a folder, with the wires that are known so far and a place for every block.
@@ -85,6 +86,12 @@ impl Map {
     /// What uses a block, and what it uses.
     pub fn relations(&self, id: NodeId) -> Relations {
         relations(&self.graph, &self.references, id)
+    }
+
+    /// The wires between a block, or anything inside it, and all that is outside of it, on their
+    /// whole way.
+    pub fn trace(&self, id: NodeId) -> Vec<Traced> {
+        trace(&self.graph, &self.references, &self.tiles, id)
     }
 
     pub fn health(&self) -> Health {
@@ -162,7 +169,7 @@ mod tests {
     use std::path::PathBuf;
 
     use plat_lsp::RelPath;
-    use plat_model::NodeKind;
+    use plat_model::{NodeKind, TileWire};
     use plat_store::Store;
 
     use super::*;
@@ -235,12 +242,15 @@ mod tests {
 
     /// Everything about the wires that does not depend on where the blocks are.
     fn wires(map: &Map) -> Vec<(String, String, u32)> {
-        let name = |tile: &Tile, block: u32| {
-            map.graph.node(tile.blocks[block as usize].id).key.to_string()
+        let name = |tile: &Tile, block: Option<u32>| {
+            Some(map.graph.node(tile.blocks[block? as usize].id).key.to_string())
         };
+        // Without those that only go on with these in the containers around their ends.
         let ends = |tile: &Tile| -> Vec<_> {
             let wires = tile.wires.iter();
-            wires.map(|wire| (name(tile, wire.from), name(tile, wire.to), wire.count)).collect()
+            let ends =
+                |wire: &TileWire| Some((name(tile, wire.from)?, name(tile, wire.to)?, wire.count));
+            wires.filter_map(ends).collect()
         };
         map.tiles.iter().flat_map(ends).collect()
     }
@@ -274,6 +284,85 @@ mod tests {
         // Asking again anyway changes nothing.
         let answers = Answers::by_name(again.folder(), TS);
         assert_eq!(again.with_answers(&answers).tiles, first.tiles);
+    }
+
+    #[test]
+    fn a_block_shows_its_references_on_their_whole_way() {
+        let project = Project::new("trace", TS, &SHOP);
+        let map = project.search(&project.open());
+        let trace = |name: &str| -> Vec<(String, String, u32, bool)> {
+            let id = map.find(name, 1).blocks[0];
+            let show = |Traced { scope, wire, count, is_in }: Traced| {
+                let tile = map.tiles.iter().find(|tile| tile.id == scope).unwrap();
+                let TileWire { from, to, .. } = tile.wires[wire as usize];
+                let name = |end: Option<u32>| match end {
+                    Some(block) => tile.blocks[block as usize].name.to_string(),
+                    None => "outside".into(),
+                };
+                let scope = map.graph.node(scope).name.to_string();
+                (scope, format!("{} -> {}", name(from), name(to)), count, is_in)
+            };
+            map.trace(id).into_iter().map(show).collect()
+        };
+        let step = |scope: &str, wire: &str, is_in| (scope.into(), wire.into(), 1, is_in);
+        let into = [
+            step("shop", "main.ts -> total.ts", true),
+            step("main.ts", "main -> outside", true),
+            step("total.ts", "outside -> total", true),
+        ];
+        let out_of = [
+            step("shop", "total.ts -> price.ts", false),
+            step("price.ts", "outside -> price", false),
+            step("total.ts", "total -> outside", false),
+        ];
+        let (mut found, mut expected) = (trace("total"), [into, out_of].concat());
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected);
+        // The same wire also has the call to `print`. For the whole file, both count.
+        assert!(trace("total.ts").contains(&(
+            "shop".into(),
+            "main.ts -> total.ts".into(),
+            2,
+            true
+        )));
+    }
+
+    /// Both scopes compute the point on their own.
+    #[test]
+    fn a_wire_goes_on_exactly_where_it_passes_through_a_container() {
+        let project = Project::new("pins", TS, &SHOP);
+        let map = project.search(&project.open());
+        let mut pins = 0;
+        for tile in &map.tiles {
+            let mut blocks = map.tiles.iter().flat_map(|around| &around.blocks);
+            let Some(block) = blocks.find(|block| block.id == tile.id) else { continue };
+            for wire in &tile.wires {
+                let side = match (wire.from, wire.to) {
+                    (None, Some(_)) => 0,
+                    (Some(_), None) => block.width,
+                    _ => continue,
+                };
+                // Wires begin at either end.
+                let last = tile.lines[wire.line as usize];
+                let line = |&at: &u32| tile.lines[at as usize].before;
+                let first = std::iter::successors(Some(wire.line), line).last().unwrap();
+                let first = tile.lines[first as usize];
+                let place = |[x, y]: [i32; 2]| {
+                    let fine = f64::from(plat_model::TileLine::FINE);
+                    let on_map = |start: f64, at: i32| start + tile.scale * f64::from(at) / fine;
+                    (on_map(tile.x, x), on_map(tile.y, y))
+                };
+                let side = f64::from(block.x + side);
+                let height = f64::from(block.y + block.height / 2);
+                let ends = [[first.ends[0], first.ends[1]], [last.ends[2], last.ends[3]]];
+                let is_there =
+                    |(x, y): (f64, f64)| (x - side).abs() < tile.scale && (y - height).abs() < 1e-6;
+                assert!(ends.map(place).into_iter().any(is_there), "{}: {wire:?}", block.name);
+                pins += 1;
+            }
+        }
+        assert!(pins > 4, "{pins}");
     }
 
     #[test]

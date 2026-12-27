@@ -22,7 +22,10 @@ export interface Tile {
   styles: Uint32Array;
   /** The id of each block. If it has contents, they are in the tile with that id. */
   ids: Uint32Array;
-  /** from, to, count of each wire, and the last of its lines. */
+  /**
+   * from, to, count of each wire, and the last of its lines. If from or to is NONE, that end is
+   * outside of the container, and the wire goes on from there in the parent scope.
+   */
   wires: Uint32Array;
   /** x and y of the start and the end of each line, in units of 1 / FINE. */
   lines: Int32Array;
@@ -41,7 +44,7 @@ export const FINE = 8;
 /** Where there is no line or block to refer to. */
 export const NONE = 0xffffffff;
 
-const MAGIC = 0x33544c50; // "PLT3"
+const MAGIC = 0x34544c50; // "PLT4"
 const HEADER = 64;
 
 /** Reads all tiles in a message. The format is described at `Tile::encode` in plat-model. */
@@ -92,8 +95,13 @@ export function countBlocks({ styles }: Tile): number {
   return styles.reduce((count, style) => count + Number(style !== GROUP), 0);
 }
 
+/** How many wires a scope has between its blocks. The others only go on with one that counts elsewhere. */
 export function countWires({ wires }: Tile): number {
-  return wires.length / 4;
+  let count = 0;
+  for (let wire = 0; wire < wires.length; wire += 4) {
+    count += Number(wires[wire] !== NONE && wires[wire + 1] !== NONE);
+  }
+  return count;
 }
 
 const utf8 = new TextDecoder();

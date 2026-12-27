@@ -1,4 +1,5 @@
 import { Buffer, BufferUsage, Container, Geometry, Mesh, Shader, type VertexFormat } from 'pixi.js';
+import type { Traced } from '../generated/Traced';
 import type { Area, Camera, Size } from './camera';
 import { fitLabel, placeLabel } from './label';
 import type { Letters } from './letters';
@@ -14,7 +15,7 @@ import {
   WIRE_VERTEX,
 } from './shaders';
 import { nameOf, type Tile } from './tile';
-import { strokes } from './wires';
+import { allStrokes, type Strokes, tracedStrokes } from './wires';
 
 /** Height of a name and the space before it, as shares of the title of its block. */
 const NAME_HEIGHT = 1 / 2;
@@ -74,7 +75,8 @@ export class ScopeView {
   readonly #largestName: number;
   #container: Container | undefined;
   #wires: Mesh<Geometry, Shader> | undefined;
-  /** The wires of the selected block. */
+  #traced: readonly Traced[] = [];
+  /** The same as something to look at. */
   #highlighted: Mesh<Geometry, Shader> | undefined;
   #names: Mesh<Geometry, Shader> | undefined;
 
@@ -137,17 +139,12 @@ export class ScopeView {
     return { x: this.x + x * scale, y: this.y + y * scale, width: width * scale, height: height * scale };
   }
 
-  /** Brings out the wires of one block, or of none. */
-  highlight(block: number | undefined) {
+  /** The references to bring out, on their way through this scope. */
+  set traced(traced: readonly Traced[]) {
     this.#highlighted?.geometry.destroy();
     this.#highlighted?.destroy();
     this.#highlighted = undefined;
-    const touches = (end: number, index: number) => index % 4 < 2 && end === block;
-    if (block !== undefined && this.#container && this.tile.wires.some(touches)) {
-      this.#highlighted = wireMesh(this.tile, this.#materials, block);
-      // On top of the other wires, but still behind the blocks.
-      this.#container.addChildAt(this.#highlighted, 1);
-    }
+    this.#traced = traced;
   }
 
   contains(x: number, y: number): boolean {
@@ -155,18 +152,26 @@ export class ScopeView {
     return x >= this.x && y >= this.y && x < this.x + width * this.scale && y < this.y + height * this.scale;
   }
 
-  /** Follows the camera. `layer` is where scopes of this depth go. */
-  show(camera: Camera, screen: Size, visibility: number, layer: Container) {
+  /**
+   * Follows the camera. `layer` is where scopes of this depth go. `dim` puts most wires in the
+   * background, because others are brought out.
+   */
+  show(camera: Camera, screen: Size, visibility: number, layer: Container, dim: boolean) {
     if (!this.#container) {
       this.#container = this.#build();
       layer.addChild(this.#container);
+    }
+    if (this.#traced.length > 0 && !this.#highlighted) {
+      this.#highlighted = wireMesh(tracedStrokes(this.tile, this.#traced), this.#materials);
+      // On top of the other wires, but still behind the blocks.
+      this.#container.addChildAt(this.#highlighted, 1);
     }
     this.#container.visible = true;
     this.#container.alpha = visibility;
     if (this.#wires) {
       const screens = (this.size * camera.zoom) / Math.sqrt(screen.width * screen.height);
       const fading = Math.min(1, Math.max(FAINTEST_WIRES, WIRES_FADE_FROM / screens));
-      this.#wires.alpha = fading * (this.#highlighted ? 0.4 : 1);
+      this.#wires.alpha = fading * (dim ? 0.4 : 1);
     }
     this.#container.scale.set(this.scale * camera.zoom);
     this.#container.position.set(
@@ -256,7 +261,7 @@ export class ScopeView {
     const container = new Container();
     // Wires go first. If blocks leave no gap, some have to pass behind them.
     if (this.tile.wires.length > 0) {
-      this.#wires = container.addChild(wireMesh(this.tile, this.#materials));
+      this.#wires = container.addChild(wireMesh(allStrokes(this.tile), this.#materials));
     }
     container.addChild(blockMesh(this.tile, this.#materials));
     return container;
@@ -277,9 +282,7 @@ function blockMesh(tile: Tile, materials: Materials) {
   );
 }
 
-/** All wires of a scope, or those of one block. */
-function wireMesh(tile: Tile, materials: Materials, only?: number) {
-  const { segments, widths, colors } = strokes(tile, only);
+function wireMesh({ segments, widths, colors }: Strokes, materials: Materials) {
   const attributes = {
     aSegment: new Float32Array(segments),
     aWidth: new Float32Array(widths),

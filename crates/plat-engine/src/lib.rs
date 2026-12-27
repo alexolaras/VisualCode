@@ -4,7 +4,8 @@
 //! 2. [`Graph`] makes blocks of packages, folders or namespaces, files and declarations.
 //! 3. [`resolve`] asks language servers where the references in the code lead.
 //! 4. [`Links`] are what is left of the answers: which reference leads to which block.
-//! 5. [`wires`] draws each reference in the one scope where it connects two blocks.
+//! 5. [`wires`] draws each reference in the scope where it connects two blocks, and in the containers
+//!    around its ends.
 //! 6. [`scene`] places the blocks and packs everything for the view.
 //!
 //! A [`Map`] does all of this, and takes over what was saved about the folder the last time. It also
@@ -28,6 +29,7 @@ mod relations;
 mod resolve;
 mod scene;
 mod setup;
+mod trace;
 mod words;
 
 pub use find::Found;
@@ -41,3 +43,4 @@ pub use references::{Reference, Wire, Wires, references, wires};
 pub use relations::{Relation, Relations};
 pub use resolve::{Answers, LanguageServer, Progress, ResolveError, resolve};
 pub use scene::{BlockStyle, scene};
+pub use trace::Traced;

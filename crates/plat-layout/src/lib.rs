@@ -17,7 +17,7 @@ mod seed;
 mod tracks;
 
 pub use anchored::{Place, anchored};
-pub use routing::{FINE, Line, Routes, route};
+pub use routing::{Ends, FINE, Line, Pins, Routes, route};
 pub use seed::{Layout, seed};
 
 /// Block sizes and positions are multiples of this.

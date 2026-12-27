@@ -1,4 +1,5 @@
 import { Application, Container, Graphics } from 'pixi.js';
+import type { Traced } from '../generated/Traced';
 import { type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
 import { Letters } from './letters';
 import { BACKGROUND, SELECTION } from './palette';
@@ -37,9 +38,11 @@ export class MapView {
   #moved = false;
   #maxZoom = 1;
   #selected: Place | undefined;
+  /** The scopes where references of the selected block are brought out. */
+  #traced = new Set<ScopeView>();
   #frame = new Graphics();
   #flight = 0;
-  /** Called with the id of the selected block. */
+  /** Called with the id of the selected block. Its wires need an answer through `trace`. */
   onSelect: (id: number | undefined) => void = () => {};
   #scheduled: number | undefined;
   #listeners = new AbortController();
@@ -124,6 +127,7 @@ export class MapView {
     this.#scopes.clear();
     this.#shown.clear();
     this.#named.clear();
+    this.#traced.clear();
     for (const tile of tiles) {
       const around = tile.parent === undefined ? undefined : this.#scopes.get(tile.parent);
       if (tile.parent !== undefined && !around) {
@@ -154,6 +158,28 @@ export class MapView {
     }
   }
 
+  /** Brings out the references of a block on their whole way, if it is still the selected one. */
+  trace(id: number, traced: readonly Traced[]) {
+    if (!this.#selected || idOf(this.#selected) !== id) {
+      return;
+    }
+    this.#forget();
+    const byScope = new Map<number, Traced[]>();
+    for (const each of traced) {
+      const inScope = byScope.get(each.scope) ?? [];
+      byScope.set(each.scope, inScope);
+      inScope.push(each);
+    }
+    for (const [id, inScope] of byScope) {
+      const scope = this.#scopes.get(id);
+      if (scope) {
+        scope.traced = inScope;
+        this.#traced.add(scope);
+      }
+    }
+    this.#schedule();
+  }
+
   /** Selects a block and flies there. */
   goTo(id: number) {
     const place = this.#find(id);
@@ -175,11 +201,8 @@ export class MapView {
         return;
       }
       shown.add(scope);
-      scope.show(this.#camera, this.screen, visibility, this.#layer(scope.depth));
-      if (scope === this.#selected?.scope && !this.#shown.has(scope)) {
-        // Its wires can only be brought out once it is there.
-        scope.highlight(this.#selected.block);
-      }
+      const layer = this.#layer(scope.depth);
+      scope.show(this.#camera, this.screen, visibility, layer, this.#traced.size > 0);
       const readable = scope.namesAreReadable(this.#camera);
       scope.namesVisible = readable;
       if (readable && scope.hasNames) {
@@ -290,11 +313,18 @@ export class MapView {
   }
 
   #select(place: Place | undefined) {
-    this.#selected?.scope.highlight(undefined);
+    this.#forget();
     this.#selected = place;
-    place?.scope.highlight(place.block);
     this.onSelect(place && idOf(place));
     this.#schedule();
+  }
+
+  /** Puts all wires back into the background. */
+  #forget() {
+    for (const scope of this.#traced) {
+      scope.traced = [];
+    }
+    this.#traced.clear();
   }
 
   #drawFrame() {

@@ -1,6 +1,6 @@
 //! Measures how readable a layout is.
 
-use crate::{FINE, Line, Point, Routes, Size};
+use crate::{Ends, FINE, Line, Point, Routes, Size};
 
 /// Counts pairs of wires that cross when drawn as straight lines.
 ///
@@ -69,12 +69,7 @@ pub struct Clarity {
 }
 
 /// Measures how easy it is to follow wires.
-pub fn clarity(
-    blocks: &[Size],
-    positions: &[Point],
-    wires: &[(usize, usize)],
-    routes: &Routes,
-) -> Clarity {
+pub fn clarity(blocks: &[Size], positions: &[Point], wires: &[Ends], routes: &Routes) -> Clarity {
     let way = |last: &Option<u32>| -> Vec<Line> {
         let line = |&line: &u32| routes.lines[line as usize];
         std::iter::successors(*last, |at| line(at).before).map(|at| line(&at)).collect()
@@ -91,7 +86,13 @@ pub fn clarity(
             clarity.hidden += behind.sum::<i64>();
         }
         for (other, (other_from, other_to)) in ways.iter().zip(wires).take(index) {
-            if from == other_from || from == other_to || to == other_from || to == other_to {
+            let is_same = |end: &Option<usize>, other| end.is_some() && end == other;
+            // Wires that share a block meet there anyway, and so do those that share a pin.
+            if from == other_from
+                || to == other_to
+                || is_same(from, other_to)
+                || is_same(to, other_from)
+            {
                 continue;
             }
             let pairs = || way.iter().flat_map(|a| other.iter().map(move |b| (a, b)));

@@ -7,6 +7,7 @@ import type { Listing } from './generated/Listing';
 import type { Opened } from './generated/Opened';
 import type { Search } from './generated/Search';
 import type { Settled } from './generated/Settled';
+import type { Traced } from './generated/Traced';
 import { readTiles, type Tile } from './map/tile';
 
 /** The Rust side of the window. */
@@ -46,6 +47,9 @@ export const findBlocks = (query: string) => invoke<Listing<Listed>>('find_block
 
 /** What there is to know about a block. */
 export const lookAt = (id: number) => invoke<Details | null>('look_at', { id });
+
+/** The wires between a block and all that it has to do with, on their whole way. */
+export const trace = (id: number) => invoke<Traced[]>('trace', { id });
 
 /** How many parts of the map have become hard to read. */
 export const countUntidy = () => invoke<number>('count_untidy');

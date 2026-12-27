@@ -21,6 +21,7 @@ pub struct Tile {
     pub width: i32,
     pub height: i32,
     pub blocks: Vec<TileBlock>,
+    /// Sorted by their ends, with those that come in from the outside first.
     pub wires: Vec<TileWire>,
     /// What the wires consist of. Each comes after the one it continues.
     pub lines: Vec<TileLine>,
@@ -44,9 +45,10 @@ pub struct TileBlock {
 /// All references from one block to another, drawn as one wire.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct TileWire {
-    /// Positions in [`Tile::blocks`].
-    pub from: u32,
-    pub to: u32,
+    /// Positions in [`Tile::blocks`]. `None` stands for whatever is outside of the container. The
+    /// wire then ends at the side of that, where another one goes on in the scope around it.
+    pub from: Option<u32>,
+    pub to: Option<u32>,
     pub count: u32,
     /// The last of its lines, by its position in [`Tile::lines`]. The others are those that it
     /// continues.
@@ -68,7 +70,7 @@ impl TileLine {
 }
 
 impl Tile {
-    const MAGIC: u32 = u32::from_le_bytes(*b"PLT3");
+    const MAGIC: u32 = u32::from_le_bytes(*b"PLT4");
     const HEADER: usize = 64;
 
     /// Appends the packed form. Tiles can be sent several in one message, since
@@ -88,6 +90,7 @@ impl Tile {
     ///     id of each block                                      u32
     ///     where the name of each block ends in the text         u32
     ///     from, to, count, last line of each wire               u32
+    ///         (from or to is all ones if that is outside)
     ///     x, y of the start and the end of each line            i32
     ///     the line before each line (all ones if none)          u32
     ///     names as UTF-8, padded with zeros
@@ -123,7 +126,8 @@ impl Tile {
             words(out, &[end]);
         }
         for TileWire { from, to, count, line } in &self.wires {
-            words(out, &[*from, *to, *count, *line]);
+            let [from, to] = [from, to].map(|end| end.unwrap_or(u32::MAX));
+            words(out, &[from, to, *count, *line]);
         }
         self.lines.iter().for_each(|line| words(out, &line.ends.map(|end| end as u32)));
         self.lines.iter().for_each(|line| words(out, &[line.before.unwrap_or(u32::MAX)]));

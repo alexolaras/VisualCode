@@ -18,6 +18,10 @@ const BLOCKS: readonly Color[] = [
 
 /** Wires at rest. There are many, so they stay in the background. */
 export const WIRE: Color = [115, 153, 204, 90];
+/** Those that lead out of their container, or come in. */
+export const WIRE_OUTSIDE: Color = [115, 153, 204, 40];
+/** Where they pass through the side of the container. */
+export const PIN: Color = [115, 153, 204, 200];
 /** Wires of the selected block: what it uses, and what uses it. */
 export const WIRE_OUT: Color = [255, 176, 92, 255];
 export const WIRE_IN: Color = [108, 214, 160, 255];

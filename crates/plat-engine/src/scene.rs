@@ -1,5 +1,5 @@
 use plat_layout::quality::crossings;
-use plat_layout::{GRID, Layout, Line, Point, Routes, Size, anchored, route, seed};
+use plat_layout::{Ends, GRID, Layout, Line, Pins, Point, Routes, Size, anchored, route, seed};
 use plat_model::{Node, NodeId, NodeKind, Tile, TileBlock, TileLine, TileWire};
 use rayon::prelude::*;
 
@@ -52,8 +52,8 @@ pub(crate) fn untidy(tiles: &[Tile]) -> Vec<NodeId> {
         let sizes: Vec<Size> = tile.blocks.iter().map(size).collect();
         let at = |block: &TileBlock| Point { x: block.x, y: block.y };
         let positions: Vec<Point> = tile.blocks.iter().map(at).collect();
-        let ends: Vec<_> =
-            tile.wires.iter().map(|wire| (wire.from as usize, wire.to as usize)).collect();
+        let between = |wire: &TileWire| Some((wire.from? as usize, wire.to? as usize));
+        let ends: Vec<_> = tile.wires.iter().filter_map(between).collect();
         let now = crossings(&sizes, &positions, &ends);
         // Nobody minds a few.
         now > TIDY && now > TIDY + 2 * crossings(&sizes, &seed(&sizes, &ends).positions, &ends)
@@ -70,6 +70,8 @@ const TIDY: usize = 10;
 /// A container with its contents in place.
 struct Scope {
     id: NodeId,
+    /// The container itself. Nobody sees that of the workspace.
+    frame: Frame,
     frames: Vec<Frame>,
     layout: Layout,
     /// For the wires of the scope, in their order.
@@ -97,20 +99,26 @@ impl Scope {
             })
             .collect();
         let frame = |(&child, contents): (&NodeId, &Option<Scope>)| match contents {
-            Some(scope) => Frame::around(graph.node(child), scope.layout.size),
+            Some(scope) => scope.frame,
             None => Frame::empty(graph.node(child)),
         };
         let frames: Vec<Frame> = children.iter().zip(&contents).map(frame).collect();
         let sizes: Vec<Size> = frames.iter().map(|frame| frame.size).collect();
-        let ends: Vec<(usize, usize)> =
-            scope_wires(graph, wires, id).map(|(from, to, _)| (from, to)).collect();
-        let layout = anchored(&sizes, &places.of(children), &ends);
-        let routes = route(&sizes, &layout.positions, &ends);
-        Scope { id, layout, routes, frames, contents }
+        let ends: Vec<Ends> = scope_wires(graph, wires, id).map(|(ends, _)| ends).collect();
+        // What happens outside must not move anything in here.
+        let between: Vec<_> = ends.iter().filter_map(|&(from, to)| from.zip(to)).collect();
+        let layout = anchored(&sizes, &places.of(children), &between);
+        let frame = Frame::around(graph.node(id), layout.size);
+        let pins = match graph.node(id).parent {
+            Some(_) => frame.pins(layout.size),
+            None => Pins::beside(layout.size),
+        };
+        let routes = route(&sizes, &layout.positions, &pins, &ends);
+        Scope { id, frame, layout, routes, frames, contents }
     }
 
     fn pack(self, graph: &Graph, wires: &Wires, inset: Option<Inset>, out: &mut Vec<Tile>) {
-        let Scope { id, frames, layout, routes, contents } = self;
+        let Scope { id, frames, layout, routes, contents, .. } = self;
         let block = |((&id, frame), at): ((&NodeId, &Frame), &Point)| {
             let node = graph.node(id);
             TileBlock {
@@ -130,8 +138,9 @@ impl Scope {
             before,
         };
         let wires_here = scope_wires(graph, wires, id).zip(routes.wires);
-        let wires_here = wires_here.filter_map(|((from, to, count), line)| {
-            Some(TileWire { from: from as u32, to: to as u32, count, line: line? })
+        let position = |end: Option<usize>| end.map(|block| block as u32);
+        let wires_here = wires_here.filter_map(|(((from, to), count), line)| {
+            Some(TileWire { from: position(from), to: position(to), count, line: line? })
         });
         out.push(Tile {
             id,
@@ -156,18 +165,15 @@ impl Scope {
 }
 
 /// The wires of a scope: their ends, as positions among its blocks, and what they stand for.
-fn scope_wires(
-    graph: &Graph,
-    wires: &Wires,
-    id: NodeId,
-) -> impl Iterator<Item = (usize, usize, u32)> {
+fn scope_wires(graph: &Graph, wires: &Wires, id: NodeId) -> impl Iterator<Item = (Ends, u32)> {
     let children = graph.children(id);
     let position = |id| children.binary_search(&id).expect("wires connect blocks of one scope");
     let wires = wires.get(&id).into_iter().flatten();
-    wires.map(move |wire| (position(wire.from), position(wire.to), wire.count))
+    wires.map(move |wire| ((wire.from.map(position), wire.to.map(position)), wire.count))
 }
 
 /// The outside of a block.
+#[derive(Clone, Copy)]
 struct Frame {
     size: Size,
     title: i32,
@@ -235,7 +241,25 @@ impl Frame {
         let scale = (room.0 / width).min(room.1 / height).min(MAX_SCALE);
         let x = f64::from(MARGIN) + (room.0 - scale * width) / 2.0;
         let y = f64::from(self.title) + (room.1 - scale * height) / 2.0;
+        // The height where wires arrive has to be a whole number for the contents as well. That
+        // moves them down by less than one of their units.
+        let door = self.door();
+        let y = y.max(door - scale * ((door - y) / scale).floor());
         (x, y, scale)
+    }
+
+    /// The height where wires arrive and leave.
+    fn door(&self) -> f64 {
+        f64::from(self.size.height / 2)
+    }
+
+    /// Where wires pass through its sides, as its contents see it.
+    fn pins(&self, contents: Size) -> Pins {
+        let (x, y, scale) = self.fit(contents);
+        let y = ((self.door() - y) / scale).round() as i32;
+        let left = -(x / scale).ceil() as i32;
+        let right = ((f64::from(self.size.width) - x) / scale).ceil() as i32;
+        Pins { left: Point { x: left, y }, right: Point { x: right, y } }
     }
 }
 
