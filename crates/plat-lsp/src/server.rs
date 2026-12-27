@@ -83,12 +83,13 @@ impl Server {
         self.child.id()
     }
 
-    /// Asks the server to exit, and ends it if it does not.
+    /// Asks the server to exit, and ends it if it does not. Its clients know that afterwards.
     pub async fn stop(mut self) {
         let _ = timeout(GRACE, self.client.shut_down()).await;
         if timeout(GRACE, self.child.wait()).await.is_err() {
             let _ = self.child.kill().await;
         }
+        self.client.disconnect();
     }
 }
 

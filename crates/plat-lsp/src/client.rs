@@ -445,6 +445,12 @@ impl Client {
         self.shared.notify(method, params);
     }
 
+    /// Tells everyone who has this client that the process is gone. Without this, they would only
+    /// find out once its last output has been read.
+    pub(crate) fn disconnect(&self) {
+        self.shared.disconnect("the server was stopped".to_owned());
+    }
+
     /// Asks the server to finish. The process is gone, or about to be, afterwards.
     pub(crate) async fn shut_down(&self) {
         if self.request("shutdown", Value::Null).await.is_ok() {
