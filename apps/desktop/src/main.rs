@@ -76,6 +76,13 @@ fn main() {
             app.manage(Trust::load(trusted, this_time.map(PathBuf::from)));
             app.manage(Maps(data.join("maps")));
             app.manage(Current::default());
+            if started.check_frames
+                && let Some(window) = app.get_webview_window("main")
+            {
+                // macOS does not draw windows that nobody can see.
+                window.set_always_on_top(true)?;
+                window.set_focus()?;
+            }
             app.manage(started);
             Ok(())
         })

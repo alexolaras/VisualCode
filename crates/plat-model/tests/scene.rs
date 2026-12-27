@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use plat_model::{NodeId, Tile, TileBlock, TileWire};
+use plat_model::{NodeId, Tile, TileBlock, TileLine, TileWire};
 
 /// `ui/src/map/tile.test.ts` reads the same file. If this fails, you changed
 /// the format: change the reader too, then run with `UPDATE_FIXTURES=1`.
@@ -30,7 +30,11 @@ fn packs_tiles_the_way_the_view_reads_them() {
         width: 432,
         height: 40,
         blocks: vec![block(8, 0, "main", 1), block(9, 248, "größe→", 2)],
-        wires: vec![TileWire { from: 0, to: 1, count: 3 }],
+        wires: vec![TileWire { from: 0, to: 1, count: 3, line: 1 }],
+        lines: vec![
+            TileLine { ends: [1472, 96, 1601, 96], before: None },
+            TileLine { ends: [1601, 96, 1984, 96], before: Some(0) },
+        ],
     };
     let second = Tile {
         id: NodeId(8),
@@ -40,6 +44,7 @@ fn packs_tiles_the_way_the_view_reads_them() {
         scale: 0.1,
         blocks: vec![block(10, 0, "", 3)],
         wires: vec![],
+        lines: vec![],
         ..first.clone()
     };
     let mut bytes = Vec::new();

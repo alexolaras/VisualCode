@@ -256,9 +256,12 @@ async fn a_saved_map_is_as_good_as_a_new_one() {
     let changed = open(&store.load().unwrap());
     assert_eq!(changed.outdated(), [LangId::TypeScript, LangId::CSharp]);
     let (kept, fresh) = tokio::join!(search(changed), search(open(&Saved::default())));
+    // Where the wires run is another matter: in the saved map, blocks have kept their places.
     let wires = |map: &Map| -> Vec<_> {
-        let wires = |tile: &Tile| (tile.id, tile.wires.clone());
-        map.tiles().iter().map(wires).collect()
+        let ends = |tile: &Tile| -> Vec<_> {
+            tile.wires.iter().map(|wire| (wire.from, wire.to, wire.count)).collect()
+        };
+        map.tiles().iter().map(|tile| (tile.id, ends(tile))).collect()
     };
     assert_eq!(wires(&kept), wires(&fresh));
     assert_ne!(wires(&kept), wires(&first));

@@ -110,7 +110,10 @@ fn measure(program: &Path, folder: &Path, data: &Path) -> Result<Value> {
     while window.try_wait()?.is_none() {
         if Instant::now() > deadline {
             window.kill()?;
-            anyhow::bail!("the window did not report within two minutes");
+            anyhow::bail!(
+                "the window did not report within two minutes. It only draws while it can be seen, \
+                 so no other app may be in full screen"
+            );
         }
         sleep(Duration::from_millis(100));
     }

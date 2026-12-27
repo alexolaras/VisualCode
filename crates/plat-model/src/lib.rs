@@ -14,5 +14,5 @@ pub use hash::{H128, Hasher128};
 pub use key::{DescKind, Descriptor, LangId, Name, ParseKeyError, SymbolKey};
 pub use node::{CallFlavor, DeclHashes, Node, NodeId, NodeKind, TypeFlavor};
 pub use reference::{RefKind, Why};
-pub use scene::{Tile, TileBlock, TileWire};
+pub use scene::{Tile, TileBlock, TileLine, TileWire};
 pub use text::{LineCol, LineIndex, Span};

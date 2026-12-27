@@ -22,6 +22,8 @@ pub struct Tile {
     pub height: i32,
     pub blocks: Vec<TileBlock>,
     pub wires: Vec<TileWire>,
+    /// What the wires consist of. Each comes after the one it continues.
+    pub lines: Vec<TileLine>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -46,10 +48,27 @@ pub struct TileWire {
     pub from: u32,
     pub to: u32,
     pub count: u32,
+    /// The last of its lines, by its position in [`Tile::lines`]. The others are those that it
+    /// continues.
+    pub line: u32,
+}
+
+/// A straight part of one or more wires.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TileLine {
+    /// x and y of both ends, in units of 1 / [`TileLine::FINE`].
+    pub ends: [i32; 4],
+    /// The line that ends where this one starts. `None` if a block is there.
+    pub before: Option<u32>,
+}
+
+impl TileLine {
+    /// Wires can be closer together than whole units allow.
+    pub const FINE: i32 = 8;
 }
 
 impl Tile {
-    const MAGIC: u32 = u32::from_le_bytes(*b"PLT2");
+    const MAGIC: u32 = u32::from_le_bytes(*b"PLT3");
     const HEADER: usize = 64;
 
     /// Appends the packed form. Tiles can be sent several in one message, since
@@ -62,20 +81,23 @@ impl Tile {
     ///  0  magic, total length, id, parent (all ones if none)    4 x u32
     /// 16  x, y, scale                                           3 x f64
     /// 40  width, height                                         2 x i32
-    /// 48  number of blocks, number of wires, bytes of text, 0   4 x u32
+    /// 48  number of blocks, wires, bytes of text, lines         4 x u32
     /// 64  x, y, width, height of each block                     i32
     ///     title height of each block                            i32
     ///     style of each block                                   u32
     ///     id of each block                                      u32
     ///     where the name of each block ends in the text         u32
-    ///     from, to, count of each wire                          u32
+    ///     from, to, count, last line of each wire               u32
+    ///     x, y of the start and the end of each line            i32
+    ///     the line before each line (all ones if none)          u32
     ///     names as UTF-8, padded with zeros
     /// ```
     pub fn encode(&self, out: &mut Vec<u8>) {
         let text: usize = self.blocks.iter().map(|block| block.name.len()).sum();
         let length = Self::HEADER
             + self.blocks.len() * 32
-            + self.wires.len() * 12
+            + self.wires.len() * 16
+            + self.lines.len() * 20
             + text.next_multiple_of(4);
         out.reserve(length);
         let start = out.len();
@@ -87,7 +109,8 @@ impl Tile {
         words(out, &[Self::MAGIC, length as u32, self.id.0, parent]);
         [self.x, self.y, self.scale].iter().for_each(|number| out.extend(number.to_le_bytes()));
         words(out, &[self.width as u32, self.height as u32]);
-        words(out, &[self.blocks.len() as u32, self.wires.len() as u32, text as u32, 0]);
+        let lengths = [self.blocks.len(), self.wires.len(), text, self.lines.len()];
+        words(out, &lengths.map(|length| length as u32));
         for block in &self.blocks {
             words(out, &[block.x, block.y, block.width, block.height].map(|number| number as u32));
         }
@@ -99,7 +122,11 @@ impl Tile {
             end += block.name.len() as u32;
             words(out, &[end]);
         }
-        self.wires.iter().for_each(|wire| words(out, &[wire.from, wire.to, wire.count]));
+        for TileWire { from, to, count, line } in &self.wires {
+            words(out, &[*from, *to, *count, *line]);
+        }
+        self.lines.iter().for_each(|line| words(out, &line.ends.map(|end| end as u32)));
+        self.lines.iter().for_each(|line| words(out, &[line.before.unwrap_or(u32::MAX)]));
         self.blocks.iter().for_each(|block| out.extend(block.name.as_bytes()));
         out.resize(start + length, 0);
     }

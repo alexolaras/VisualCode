@@ -22,8 +22,12 @@ export interface Tile {
   styles: Uint32Array;
   /** The id of each block. If it has contents, they are in the tile with that id. */
   ids: Uint32Array;
-  /** from, to, count of each wire. */
+  /** from, to, count of each wire, and the last of its lines. */
   wires: Uint32Array;
+  /** x and y of the start and the end of each line, in units of 1 / FINE. */
+  lines: Int32Array;
+  /** The line that ends where each line starts, or NONE. It always comes first. */
+  linesBefore: Uint32Array;
   /** Where the name of each block ends in `text`. */
   nameEnds: Uint32Array;
   text: Uint8Array;
@@ -32,9 +36,13 @@ export interface Tile {
 /** The style of blocks that only put others together. The code knows nothing about them. */
 export const GROUP = 8;
 
-const MAGIC = 0x32544c50; // "PLT2"
+/** Wires can be closer together than whole units allow. */
+export const FINE = 8;
+/** Where there is no line or block to refer to. */
+export const NONE = 0xffffffff;
+
+const MAGIC = 0x33544c50; // "PLT3"
 const HEADER = 64;
-const NO_PARENT = 0xffffffff;
 
 /** Reads all tiles in a message. The format is described at `Tile::encode` in plat-model. */
 export function readTiles(message: ArrayBuffer): Tile[] {
@@ -50,6 +58,7 @@ export function readTiles(message: ArrayBuffer): Tile[] {
     const parent = word(12);
     const blocks = word(48);
     const wires = word(52);
+    const lines = word(60);
     let at = start + HEADER;
     const next = (bytes: number) => {
       at += bytes;
@@ -57,7 +66,7 @@ export function readTiles(message: ArrayBuffer): Tile[] {
     };
     tiles.push({
       id: word(8),
-      parent: parent === NO_PARENT ? undefined : parent,
+      parent: parent === NONE ? undefined : parent,
       x: real(16),
       y: real(24),
       scale: real(32),
@@ -68,7 +77,9 @@ export function readTiles(message: ArrayBuffer): Tile[] {
       styles: new Uint32Array(message, next(blocks * 4), blocks),
       ids: new Uint32Array(message, next(blocks * 4), blocks),
       nameEnds: new Uint32Array(message, next(blocks * 4), blocks),
-      wires: new Uint32Array(message, next(wires * 12), wires * 3),
+      wires: new Uint32Array(message, next(wires * 16), wires * 4),
+      lines: new Int32Array(message, next(lines * 16), lines * 4),
+      linesBefore: new Uint32Array(message, next(lines * 4), lines),
       text: new Uint8Array(message, at, word(56)),
     });
     start += word(4);
@@ -79,6 +90,10 @@ export function readTiles(message: ArrayBuffer): Tile[] {
 /** How many blocks a scope has that stand for something in the code. */
 export function countBlocks({ styles }: Tile): number {
   return styles.reduce((count, style) => count + Number(style !== GROUP), 0);
+}
+
+export function countWires({ wires }: Tile): number {
+  return wires.length / 4;
 }
 
 const utf8 = new TextDecoder();

@@ -2,49 +2,14 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::fs;
-use std::path::Path;
+mod fixtures;
+
 use std::time::Instant;
 
+use fixtures::{fingerprint, scopes};
 use plat_layout::quality::{crossings, wire_length};
 use plat_layout::{GRID, Layout, Place, Point, Size, anchored, seed};
 use proptest::prelude::*;
-use serde::Deserialize;
-
-#[derive(Deserialize)]
-struct Scope {
-    #[serde(skip)]
-    name: String,
-    blocks: Vec<Block>,
-    wires: Vec<(usize, usize)>,
-    /// Where ELK puts each block.
-    elk: Vec<(i32, i32)>,
-}
-
-#[derive(Deserialize)]
-struct Block {
-    width: i32,
-    height: i32,
-}
-
-impl Scope {
-    fn sizes(&self) -> Vec<Size> {
-        self.blocks.iter().map(|block| Size { width: block.width, height: block.height }).collect()
-    }
-}
-
-fn scopes() -> Vec<Scope> {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/layout");
-    let mut paths: Vec<_> =
-        fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
-    paths.retain(|path| path.extension().is_some_and(|extension| extension == "json"));
-    paths.sort();
-    let load = |path: &Path| {
-        let scope: Scope = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        Scope { name: path.file_stem().unwrap().to_string_lossy().into_owned(), ..scope }
-    };
-    paths.iter().map(|path| load(path)).collect()
-}
 
 #[test]
 fn about_as_readable_as_elk() {
@@ -79,12 +44,6 @@ fn about_as_readable_as_elk() {
 /// people already have are not affected, because their positions are stored.
 #[test]
 fn the_same_everywhere() {
-    let fingerprint = |positions: &[Point]| {
-        let numbers = positions.iter().flat_map(|point| [point.x, point.y]);
-        numbers.fold(0xcbf2_9ce4_8422_2325, |hash: u64, number| {
-            (hash ^ number as u64).wrapping_mul(0x100_0000_01b3)
-        })
-    };
     let actual: Vec<_> = scopes()
         .iter()
         .map(|scope| {

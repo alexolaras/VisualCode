@@ -1,6 +1,6 @@
 //! Measures how readable a layout is.
 
-use crate::{Point, Size};
+use crate::{FINE, Line, Point, Routes, Size};
 
 /// Counts pairs of wires that cross when drawn as straight lines.
 ///
@@ -54,4 +54,86 @@ fn cross(a: (Point, Point), b: (Point, Point)) -> bool {
             .signum()
     };
     side(a, b.0) * side(a, b.1) < 0 && side(b, a.0) * side(b, a.1) < 0
+}
+
+/// How easy it is to follow wires that have been routed. Lengths are in units of 1 / [`FINE`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Clarity {
+    /// Pairs of wires that cross. As in [`crossings`], wires that share a block do not count.
+    pub crossings: usize,
+    /// The length of wires that runs behind blocks.
+    pub hidden: i64,
+    /// The length along which such wires lie on top of each other, so that nobody can tell which
+    /// one goes where.
+    pub shared: i64,
+}
+
+/// Measures how easy it is to follow wires.
+pub fn clarity(
+    blocks: &[Size],
+    positions: &[Point],
+    wires: &[(usize, usize)],
+    routes: &Routes,
+) -> Clarity {
+    let way = |last: &Option<u32>| -> Vec<Line> {
+        let line = |&line: &u32| routes.lines[line as usize];
+        std::iter::successors(*last, |at| line(at).before).map(|at| line(&at)).collect()
+    };
+    let ways: Vec<Vec<Line>> = routes.wires.iter().map(way).collect();
+    let mut clarity = Clarity::default();
+    for (index, (way, (from, to))) in ways.iter().zip(wires).enumerate() {
+        for line in way {
+            let behind = blocks.iter().zip(positions).map(|(size, at)| {
+                let left = overlap(range(line, |point| point.x), (at.x, at.x + size.width));
+                let top = overlap(range(line, |point| point.y), (at.y, at.y + size.height));
+                if left >= 0 && top >= 0 { left + top } else { 0 }
+            });
+            clarity.hidden += behind.sum::<i64>();
+        }
+        for (other, (other_from, other_to)) in ways.iter().zip(wires).take(index) {
+            if from == other_from || from == other_to || to == other_from || to == other_to {
+                continue;
+            }
+            let pairs = || way.iter().flat_map(|a| other.iter().map(move |b| (a, b)));
+            clarity.crossings += pairs().filter(|(a, b)| lines_cross(a, b)).count();
+            clarity.shared += pairs().map(|(a, b)| shared(a, b)).sum::<i64>();
+        }
+    }
+    clarity
+}
+
+fn range(line: &Line, side: impl Fn(Point) -> i32) -> (i32, i32) {
+    let (a, b) = (side(line.start), side(line.end));
+    (a.min(b), a.max(b))
+}
+
+/// How much of a line lies between two sides of a block. Negative if it only touches them.
+fn overlap((from, to): (i32, i32), (low, high): (i32, i32)) -> i64 {
+    let (low, high) = (low * FINE, high * FINE);
+    if from == to {
+        return if low < from && from < high { 0 } else { -1 };
+    }
+    let length = i64::from(to.min(high)) - i64::from(from.max(low));
+    if length > 0 { length } else { -1 }
+}
+
+fn lines_cross(a: &Line, b: &Line) -> bool {
+    let crosses = |across: &Line, down: &Line| {
+        let ((left, right), (y, other_y)) = (range(across, |it| it.x), range(across, |it| it.y));
+        let ((x, other_x), (top, bottom)) = (range(down, |it| it.x), range(down, |it| it.y));
+        y == other_y && x == other_x && left < x && x < right && top < y && y < bottom
+    };
+    crosses(a, b) || crosses(b, a)
+}
+
+fn shared(a: &Line, b: &Line) -> i64 {
+    let along = |side: fn(Point) -> i32, across: fn(Point) -> i32| {
+        let is_level = |line: &Line| across(line.start) == across(line.end);
+        if !is_level(a) || !is_level(b) || across(a.start) != across(b.start) {
+            return 0;
+        }
+        let ((from, to), (other_from, other_to)) = (range(a, side), range(b, side));
+        i64::from(to.min(other_to) - from.max(other_from)).max(0)
+    };
+    along(|it| it.x, |it| it.y) + along(|it| it.y, |it| it.x)
 }

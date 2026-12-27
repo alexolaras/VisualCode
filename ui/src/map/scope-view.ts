@@ -2,7 +2,7 @@ import { Buffer, BufferUsage, Container, Geometry, Mesh, Shader, type VertexForm
 import type { Area, Camera, Size } from './camera';
 import { fitLabel, placeLabel } from './label';
 import type { Letters } from './letters';
-import { blockColor, WIRE, WIRE_IN, WIRE_OUT } from './palette';
+import { blockColor } from './palette';
 import {
   BLOCK_FRAGMENT,
   BLOCK_VERTEX,
@@ -14,6 +14,7 @@ import {
   WIRE_VERTEX,
 } from './shaders';
 import { nameOf, type Tile } from './tile';
+import { strokes } from './wires';
 
 /** Height of a name and the space before it, as shares of the title of its block. */
 const NAME_HEIGHT = 1 / 2;
@@ -141,7 +142,7 @@ export class ScopeView {
     this.#highlighted?.geometry.destroy();
     this.#highlighted?.destroy();
     this.#highlighted = undefined;
-    const touches = (end: number, index: number) => index % 3 < 2 && end === block;
+    const touches = (end: number, index: number) => index % 4 < 2 && end === block;
     if (block !== undefined && this.#container && this.tile.wires.some(touches)) {
       this.#highlighted = wireMesh(this.tile, this.#materials, block);
       // On top of the other wires, but still behind the blocks.
@@ -253,7 +254,7 @@ export class ScopeView {
 
   #build(): Container {
     const container = new Container();
-    // Wires go first, so that they pass behind the blocks between their ends.
+    // Wires go first. If blocks leave no gap, some have to pass behind them.
     if (this.tile.wires.length > 0) {
       this.#wires = container.addChild(wireMesh(this.tile, this.#materials));
     }
@@ -276,36 +277,9 @@ function blockMesh(tile: Tile, materials: Materials) {
   );
 }
 
-/**
- * Each wire is three straight lines: out to a gap between columns, along it, and in.
- *
- * With a block, only the wires that start or end there, in stronger colors.
- */
+/** All wires of a scope, or those of one block. */
 function wireMesh(tile: Tile, materials: Materials, only?: number) {
-  const { rects, wires } = tile;
-  const segments: number[] = [];
-  const widths: number[] = [];
-  const colors: number[] = [];
-  for (let wire = 0; wire < wires.length / 3; wire++) {
-    const [from, to, references] = wires.subarray(wire * 3, wire * 3 + 3);
-    if (only !== undefined && from !== only && to !== only) {
-      continue;
-    }
-    const color = only === undefined ? WIRE : from === only ? WIRE_OUT : WIRE_IN;
-    const [fromX, fromY, fromWidth, fromHeight] = rects.subarray(from * 4, from * 4 + 4);
-    const [toX, toY, toWidth, toHeight] = rects.subarray(to * 4, to * 4 + 4);
-    const forward = fromX + fromWidth <= toX;
-    const startX = forward ? fromX + fromWidth : fromX;
-    const endX = forward ? toX : toX + toWidth;
-    const startY = fromY + fromHeight / 2;
-    const endY = toY + toHeight / 2;
-    // Spread the turns, or all wires between two columns would share one line.
-    const turn = startX + (forward ? 1 : -1) * (12 + (wire % 6) * 8);
-    segments.push(startX, startY, turn, startY, turn, startY, turn, endY, turn, endY, endX, endY);
-    const width = 1 + Math.log2(references) / 2;
-    widths.push(width, width, width);
-    colors.push(...color, ...color, ...color);
-  }
+  const { segments, widths, colors } = strokes(tile, only);
   const attributes = {
     aSegment: new Float32Array(segments),
     aWidth: new Float32Array(widths),

@@ -1,6 +1,6 @@
 use plat_layout::quality::crossings;
-use plat_layout::{GRID, Layout, Point, Size, anchored, seed};
-use plat_model::{Node, NodeId, NodeKind, Tile, TileBlock, TileWire};
+use plat_layout::{GRID, Layout, Line, Point, Routes, Size, anchored, route, seed};
+use plat_model::{Node, NodeId, NodeKind, Tile, TileBlock, TileLine, TileWire};
 use rayon::prelude::*;
 
 use crate::{Graph, Places, Wires};
@@ -61,6 +61,9 @@ pub(crate) fn untidy(tiles: &[Tile]) -> Vec<NodeId> {
     tiles.par_iter().filter(is_untidy).map(|tile| tile.id).collect()
 }
 
+/// Both sides count in the same units.
+const _: () = assert!(plat_layout::FINE == TileLine::FINE);
+
 /// This many crossings are fine in any scope.
 const TIDY: usize = 10;
 
@@ -69,6 +72,8 @@ struct Scope {
     id: NodeId,
     frames: Vec<Frame>,
     layout: Layout,
+    /// For the wires of the scope, in their order.
+    routes: Routes,
     /// The contents of each block, if it has any.
     contents: Vec<Option<Scope>>,
 }
@@ -97,15 +102,15 @@ impl Scope {
         };
         let frames: Vec<Frame> = children.iter().zip(&contents).map(frame).collect();
         let sizes: Vec<Size> = frames.iter().map(|frame| frame.size).collect();
-        let ends: Vec<(usize, usize)> = tile_wires(graph, wires, id)
-            .map(|wire| (wire.from as usize, wire.to as usize))
-            .collect();
+        let ends: Vec<(usize, usize)> =
+            scope_wires(graph, wires, id).map(|(from, to, _)| (from, to)).collect();
         let layout = anchored(&sizes, &places.of(children), &ends);
-        Scope { id, layout, frames, contents }
+        let routes = route(&sizes, &layout.positions, &ends);
+        Scope { id, layout, routes, frames, contents }
     }
 
     fn pack(self, graph: &Graph, wires: &Wires, inset: Option<Inset>, out: &mut Vec<Tile>) {
-        let Scope { id, frames, layout, contents } = self;
+        let Scope { id, frames, layout, routes, contents } = self;
         let block = |((&id, frame), at): ((&NodeId, &Frame), &Point)| {
             let node = graph.node(id);
             TileBlock {
@@ -120,6 +125,14 @@ impl Scope {
             }
         };
         let blocks = graph.children(id).iter().zip(&frames).zip(&layout.positions).map(block);
+        let line = |&Line { start, end, before }: &Line| TileLine {
+            ends: [start.x, start.y, end.x, end.y],
+            before,
+        };
+        let wires_here = scope_wires(graph, wires, id).zip(routes.wires);
+        let wires_here = wires_here.filter_map(|((from, to, count), line)| {
+            Some(TileWire { from: from as u32, to: to as u32, count, line: line? })
+        });
         out.push(Tile {
             id,
             parent: inset.as_ref().map(|inset| inset.parent),
@@ -129,7 +142,8 @@ impl Scope {
             width: layout.size.width,
             height: layout.size.height,
             blocks: blocks.collect(),
-            wires: tile_wires(graph, wires, id).collect(),
+            wires: wires_here.collect(),
+            lines: routes.lines.iter().map(line).collect(),
         });
         for ((scope, frame), at) in contents.into_iter().zip(&frames).zip(&layout.positions) {
             if let Some(scope) = scope {
@@ -141,15 +155,16 @@ impl Scope {
     }
 }
 
-/// The wires of a scope, with their ends as positions among its blocks.
-fn tile_wires(graph: &Graph, wires: &Wires, id: NodeId) -> impl Iterator<Item = TileWire> {
+/// The wires of a scope: their ends, as positions among its blocks, and what they stand for.
+fn scope_wires(
+    graph: &Graph,
+    wires: &Wires,
+    id: NodeId,
+) -> impl Iterator<Item = (usize, usize, u32)> {
     let children = graph.children(id);
     let position = |id| children.binary_search(&id).expect("wires connect blocks of one scope");
-    wires.get(&id).into_iter().flatten().map(move |wire| TileWire {
-        from: position(wire.from) as u32,
-        to: position(wire.to) as u32,
-        count: wire.count,
-    })
+    let wires = wires.get(&id).into_iter().flatten();
+    wires.map(move |wire| (position(wire.from), position(wire.to), wire.count))
 }
 
 /// The outside of a block.

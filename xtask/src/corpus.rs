@@ -28,7 +28,7 @@ struct Linked {
     packages: &'static str,
 }
 
-pub const REPOS: [Repo; 5] = [
+pub static REPOS: [Repo; 5] = [
     Repo {
         name: "ripgrep",
         lang: LangId::Rust,
@@ -114,6 +114,15 @@ impl Repo {
         let name = format!("{}-{}-{tool}", self.name, &self.commit[..7]);
         tools::corpus().join("scip").join(name)
     }
+}
+
+/// The repositories with these names, or all of them if there are no names.
+pub fn select(names: &[&str]) -> Result<Vec<&'static Repo>> {
+    if let Some(unknown) = names.iter().find(|name| REPOS.iter().all(|repo| repo.name != **name)) {
+        bail!("there is no test repository called {unknown}");
+    }
+    let wanted = |repo: &&Repo| names.is_empty() || names.contains(&repo.name);
+    Ok(REPOS.iter().filter(wanted).collect())
 }
 
 /// Downloads and indexes a repository. Does nothing if that was done before.

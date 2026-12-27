@@ -13,7 +13,7 @@ import {
   undoTidyUp,
 } from './host';
 import { MapView } from './map/map-view';
-import { countBlocks, type Tile } from './map/tile';
+import { countBlocks, countWires, type Tile } from './map/tile';
 import { Sidebar } from './Sidebar';
 
 interface Props {
@@ -75,7 +75,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       setOpened({
         ...opened,
         blocks: sum(countBlocks),
-        wires: sum((tile) => tile.wires.length),
+        wires: sum(countWires),
       });
       map.draw();
       const shown = performance.now();

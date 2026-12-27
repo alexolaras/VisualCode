@@ -11,7 +11,7 @@ use plat_model::{LangId, RefKind, Span};
 use plat_syntax::SourceFile;
 
 use crate::answer_key::AnswerKey;
-use crate::corpus::{REPOS, Repo};
+use crate::corpus::{self, Repo};
 
 /// Share of calls, and of reads, that must lead to the same declaration as in the answer key.
 fn bar(lang: LangId) -> f64 {
@@ -26,12 +26,9 @@ fn bar(lang: LangId) -> f64 {
 }
 
 pub fn run(names: &[&str]) -> Result<()> {
-    if let Some(unknown) = names.iter().find(|name| REPOS.iter().all(|repo| repo.name != **name)) {
-        anyhow::bail!("there is no test repository called {unknown}");
-    }
     let runtime = tokio::runtime::Runtime::new()?;
     let mut below = Vec::new();
-    for repo in REPOS.iter().filter(|repo| names.is_empty() || names.contains(&repo.name)) {
+    for repo in corpus::select(names)? {
         if !runtime.block_on(check(repo))? {
             below.push(repo.name);
         }

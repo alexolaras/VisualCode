@@ -4,7 +4,7 @@
 
 #![allow(clippy::print_stdout, clippy::unwrap_used)]
 
-use plat_layout::{Size, seed};
+use plat_layout::{FINE, Size, route, seed};
 use serde_json::Value;
 
 fn main() {
@@ -20,6 +20,7 @@ fn main() {
     let wires: Vec<_> =
         scope["wires"].as_array().unwrap().iter().map(|w| (number(&w[0]), number(&w[1]))).collect();
     let layout = seed(&sizes, &wires);
+    let routes = route(&sizes, &layout.positions, &wires);
 
     let Size { width, height } = layout.size;
     println!(
@@ -30,19 +31,10 @@ fn main() {
     println!(
         "<rect x='-20' y='-20' width='100%' height='100%' fill='#fff'/><g fill='none' stroke-width='1.5'>"
     );
-    for &(from, to) in &wires {
-        let (a, b) = (layout.positions[from], layout.positions[to]);
-        let (y1, y2) = (a.y + sizes[from].height / 2, b.y + sizes[to].height / 2);
-        let backward = layout.backward.contains(&(from, to));
-        let (x1, x2) =
-            if backward { (a.x, b.x + sizes[to].width) } else { (a.x + sizes[from].width, b.x) };
-        let bend = (x2 - x1) / 2;
-        let color = if backward { "#d55e00" } else { "#7a8ba6" };
-        println!(
-            "<path stroke='{color}' d='M{x1} {y1}C{} {y1} {} {y2} {x2} {y2}'/>",
-            x1 + bend,
-            x2 - bend
-        );
+    for line in &routes.lines {
+        let [x1, y1, x2, y2] = [line.start.x, line.start.y, line.end.x, line.end.y]
+            .map(|at| f64::from(at) / f64::from(FINE));
+        println!("<path stroke='#7a8ba6' d='M{x1} {y1}L{x2} {y2}'/>");
     }
     println!("</g><g font-family='sans-serif' font-size='15'>");
     for (block, (at, size)) in blocks.iter().zip(layout.positions.iter().zip(&sizes)) {

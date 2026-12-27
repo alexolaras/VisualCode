@@ -5,8 +5,9 @@ Every wire on the map comes from a compiler's own understanding of the code, not
 
 **Status: early development.** The window opens a folder with C#, TypeScript, JavaScript or Vue code, or a mix of them,
 and draws its map, with wires. When you open the folder again, the map is there at once, and every block is where it
-was. Large classes and folders are divided into groups, such as `get… methods` or `A–F files`. You can find any block
-by its name, and see what uses it and what it uses. You cannot read or search the code itself yet.
+was. Large classes and folders are divided into groups, such as `get… methods` or `A–F files`. Wires run in the gaps
+between blocks, so you can follow each one. You can find any block by its name, and see what uses it and what it uses.
+You cannot read or search the code itself yet.
 
 ## What works today
 
@@ -26,6 +27,7 @@ by its name, and see what uses it and what it uses. You cannot read or search th
 | Opening it again: until all of that appears | 1.1 s | |
 | Frame time while moving around in it, 95th percentile | 13.5 ms | 16.7 ms |
 | Wire crossings compared with ELK, worst of ten real scopes | 1.13 times | 1.3 times |
+| Wires that pass behind a block, of 8,293 in excalidraw | none | none |
 
 Measured in December 2026 on a 14-core Windows desktop with a 75 Hz display. The two `xtask` commands below and the
 layout tests reproduce these numbers. The other tools are an older TypeScript compiler, Vue's released language tools,
@@ -38,8 +40,11 @@ we lose nothing, not that the compiler is right.
 |---|---|
 | Move around | Drag the map. Zoom with the wheel |
 | Look into a block | Double-click it. On the empty map, that shows everything again |
-| Find a block | **Ctrl+F**, then a part of its name, or `gEAC` for `getElementAbsoluteCoords`, or `App.render` for a method of a class |
+| Find a block | **Ctrl+F**, or **⌘F** on a Mac, then a part of its name, or `gEAC` for `getElementAbsoluteCoords`, or `App.render` for a method of a class |
 | See what depends on a block | Click it. The list on the left has all users, and a click on one of them flies there |
+
+Wires of one block run together until they part. A dot marks where they do, and without one they only cross. If you
+click a block, green wires lead to those who use it, and orange ones to what it uses.
 
 For a package, a folder or a class, the lists have everything that leads in or out, with the blocks inside that it is
 about. That is how to see which calls a wire on the map stands for.
@@ -112,10 +117,10 @@ npm run app                                 # opens the window, and reloads it w
 |---|---|
 | `cargo test` | Tests everything except the window |
 | `cargo xtask servers` | Installs the language servers, or brings them up to date |
-| `cargo xtask corpus` | Downloads five real repositories and the tools to check against, into `.corpus/` (4.3 GB) |
+| `cargo xtask corpus` | Downloads five real repositories and the tools to check against, into `.corpus/` (4.3 GB). With a name such as `excalidraw`, only that one |
 | `cargo xtask accuracy` | Compares our wires in those repositories with what other tools say |
 | `cargo test -p plat-langs -p plat-engine -- --ignored` | Tests with the real language servers |
-| `cargo xtask frames` | Opens excalidraw in the window twice, for a minute in all, and measures how fast that is and how evenly it draws |
+| `cargo xtask frames` | Opens excalidraw in the window twice, for a minute in all, and measures how fast that is and how evenly it draws. The window stays in front of all others |
 | `npm run check`, `npm test` (in `ui`) | Checks and tests the UI |
 
 `cargo test --workspace` includes the window. It needs `npm run build` in `ui` first, and the language servers.
@@ -128,7 +133,7 @@ crates/
   plat-syntax     what a file declares and refers to, from its syntax tree
   plat-lsp        asks language servers where references lead
   plat-langs      which server to run for each language, and how
-  plat-layout     places the blocks of a scope
+  plat-layout     places the blocks of a scope, and finds a way for each wire
   plat-store      keeps maps between two runs
   plat-engine     turns a folder into a map, using all of the above
 apps/desktop      the window

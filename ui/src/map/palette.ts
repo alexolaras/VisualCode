@@ -1,4 +1,4 @@
-type Color = readonly [number, number, number, number];
+export type Color = readonly [number, number, number, number];
 
 /** Colors of the map, as red, green, blue and opacity from 0 to 255. */
 export const BACKGROUND = 0x10151d;
