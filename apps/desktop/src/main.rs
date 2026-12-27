@@ -3,9 +3,11 @@
 // Without this, Windows opens a console next to the window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod editor;
 mod frame_check;
 mod lookup;
 mod project;
+mod settings;
 mod trust;
 
 use std::path::PathBuf;
@@ -15,6 +17,7 @@ use tauri::{AppHandle, Manager as _, State};
 use tauri_plugin_dialog::DialogExt as _;
 use ts_rs::TS;
 
+use crate::editor::Editors;
 use crate::project::{Current, Maps};
 use crate::trust::Trust;
 
@@ -74,6 +77,7 @@ fn main() {
             let trusted = settings.join("trusted-folders.json");
             let this_time = started.folder.as_ref().filter(|_| started.trust);
             app.manage(Trust::load(trusted, this_time.map(PathBuf::from)));
+            app.manage(Editors::load(settings.join("editors.json")));
             app.manage(Maps(data.join("maps")));
             app.manage(Current::default());
             if started.check_frames
@@ -99,6 +103,7 @@ fn main() {
             lookup::look_at,
             lookup::trace,
             lookup::read_code,
+            editor::open_in_editor,
             frame_check::finish_frame_check,
         ])
         .run(tauri::generate_context!())

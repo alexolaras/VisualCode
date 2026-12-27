@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkFrames } from './frame-check';
 import type { Opened } from './generated/Opened';
+import type { Position } from './generated/Position';
 import type { Search } from './generated/Search';
 import type { Settled } from './generated/Settled';
 import {
@@ -8,6 +9,7 @@ import {
   drawWires,
   finishFrameCheck,
   openFolder,
+  openInEditor,
   readCode,
   tidyUp,
   trace,
@@ -44,6 +46,13 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
     setVersion((version) => version + 1);
   }, []);
   const fail = useCallback((error: unknown) => setProblem(String(error)), []);
+  const open = useCallback(
+    (position: Position, editor?: string) => {
+      setProblem(undefined);
+      openInEditor(position, editor).catch(fail);
+    },
+    [fail],
+  );
 
   /** Has language servers look at everything, or only at what may have changed. */
   const findWires = useCallback(
@@ -114,6 +123,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       }
       view.current = map;
       map.onSelect = setSelected;
+      map.onOpen = (file, line) => open({ file, line, column: 1 });
       const started = performance.now();
       const shown = await load(map);
       if (measure && !closed && shown !== undefined) {
@@ -128,7 +138,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       view.current?.destroy();
       view.current = undefined;
     };
-  }, [load, measure, fail]);
+  }, [load, measure, fail, open]);
 
   useEffect(() => {
     setUntidy(0);
@@ -172,6 +182,7 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
           note={note}
           onGo={(id) => view.current?.goTo(id)}
           onRead={(id) => view.current?.read(id)}
+          onOpen={open}
           onProblem={fail}
         />
       )}

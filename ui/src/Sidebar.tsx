@@ -1,7 +1,8 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import type { Details } from './generated/Details';
 import type { Listed } from './generated/Listed';
 import type { Listing } from './generated/Listing';
+import type { Position } from './generated/Position';
 import type { Related } from './generated/Related';
 import { findBlocks, lookAt } from './host';
 
@@ -18,11 +19,13 @@ interface Props {
   onGo: (id: number) => void;
   /** Shows the code of a block. */
   onRead: (id: number) => void;
+  /** Opens a place in an editor: in the one with this name, or in the first one that a block has. */
+  onOpen: (position: Position, editor?: string) => void;
   onProblem: (error: unknown) => void;
 }
 
 /** Finds blocks by name, and tells what uses the selected one. */
-export function Sidebar({ selected, version, note, onGo, onRead, onProblem }: Props) {
+export function Sidebar({ selected, version, note, onGo, onRead, onOpen, onProblem }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -93,6 +96,28 @@ export function Sidebar({ selected, version, note, onGo, onRead, onProblem }: Pr
   };
 
   const listed = searching ? found : undefined;
+  const position = details?.positions[0];
+  const [editor, ...others] = details?.editors ?? [];
+  const openIn = (other: string) => {
+    if (details && position) {
+      onOpen(position, other);
+      // From now on, it is the first one for this language.
+      setDetails({ ...details, editors: [other, ...details.editors.filter((each) => each !== other)] });
+    }
+  };
+  useEffect(() => {
+    const open = (event: globalThis.KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'e') {
+        event.preventDefault();
+        if (position && !listed && !event.repeat) {
+          onOpen(position);
+        }
+      }
+    };
+    window.addEventListener('keydown', open);
+    return () => window.removeEventListener('keydown', open);
+  }, [position, listed, onOpen]);
+
   // As long as wires are missing, having none means nothing.
   const isUnknown = note !== undefined && details?.usedBy.total === 0 && details.uses.total === 0;
   return (
@@ -150,7 +175,7 @@ export function Sidebar({ selected, version, note, onGo, onRead, onProblem }: Pr
         <div key={details.id} className="scrolling">
           <nav aria-label="Containers">
             {details.around.map(({ id, name }) => (
-              <button key={id} type="button" onClick={() => onGo(id)}>
+              <button key={id} type="button" className="link" onClick={() => onGo(id)}>
                 {name}
               </button>
             ))}
@@ -160,15 +185,53 @@ export function Sidebar({ selected, version, note, onGo, onRead, onProblem }: Pr
           <p>
             {details.kind}, {details.lines.toLocaleString()} {details.lines === 1 ? 'line' : 'lines'}
           </p>
-          {details.hasCode && (
-            <button
-              type="button"
-              className="quiet read"
-              title="Shows it on the map. The Esc key ends that"
-              onClick={() => onRead(details.id)}
-            >
-              Read the code
-            </button>
+          {position && (
+            <>
+              <ul className="positions">
+                {details.positions.map((position) => (
+                  <li key={position.file}>
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={!editor}
+                      title={editor && `Opens it in ${editor}`}
+                      onClick={() => onOpen(position)}
+                    >
+                      {position.file}
+                      {details.kind !== 'file' && `:${position.line}`}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="quiet"
+                  title="Shows it on the map. The Esc key ends that"
+                  onClick={() => onRead(details.id)}
+                >
+                  Read the code
+                </button>
+                {editor && (
+                  <button type="button" className="quiet" title="Ctrl+E" onClick={() => onOpen(position)}>
+                    Open in {editor}
+                  </button>
+                )}
+              </div>
+              {others.length > 0 && (
+                <p className="others">
+                  or in{' '}
+                  {others.map((other, index) => (
+                    <Fragment key={other}>
+                      {index > 0 && ', '}
+                      <button type="button" className="link" onClick={() => openIn(other)}>
+                        {other}
+                      </button>
+                    </Fragment>
+                  ))}
+                </p>
+              )}
+            </>
           )}
           {note && <p className="note">{note}</p>}
           {!isUnknown && (

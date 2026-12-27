@@ -7,7 +7,8 @@ Every wire on the map comes from a compiler's own understanding of the code, not
 and draws its map, with wires. When you open the folder again, the map is there at once, and every block is where it
 was. Large classes and folders are divided into groups, such as `get… methods` or `A–F files`. Wires run in the gaps
 between blocks and on into each container, so you can follow each one to the function it is about. You can find any
-block by its name, see what uses it and what it uses, and read its code. You cannot search or change the code yet.
+block by its name, see what uses it and what it uses, read its code, and open it in your editor. You cannot search the
+code itself yet.
 
 ## What works today
 
@@ -43,11 +44,16 @@ we lose nothing, not that the compiler is right.
 | Find a block | **Ctrl+F**, or **⌘F** on a Mac, then a part of its name, or `gEAC` for `getElementAbsoluteCoords`, or `App.render` for a method of a class |
 | Read the code | Zoom in until the blocks show it, or double-click one. For a file or a class, click it and choose **Read the code** on the left |
 | Scroll it and copy from it | Click on the code. **Esc** or a click anywhere else gives the mouse back to the map |
+| Change it | Click a block, then **Open in …** on the left, or press **Ctrl+E** (**⌘E**). In the code on the map, click on the number of a line |
 | See what depends on a block | Click it. The list on the left has all users, and a click on one of them flies there |
 
 When you get closer, a block also says what the code has after its name: the parameters and the result of a function, the
 type of a property, or what a class extends. If it does not fit, click the block to read it on the left. Even closer, its
 code takes the place of that. The code is what the files said when the map was made, and **Refresh** reads them again.
+
+Your editor also opens the folder of the map, or the closest solution if it is Rider, unless that is open already. The
+map finds Visual Studio Code, Cursor, VSCodium, WebStorm, IntelliJ IDEA and Rider. If you have several, it remembers
+for each language which one you used last. So far, we have only tried Visual Studio Code and Rider, both on macOS.
 
 On the left of a block are the wires of those who use it, and on the right those to what it uses. Wires of one block run
 together until they part. A dot marks where they do, and without one they only cross. The larger dots on the sides of

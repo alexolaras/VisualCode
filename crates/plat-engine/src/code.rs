@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use plat_lsp::RelPath;
-use plat_model::{LineIndex, NodeId, Span};
+use plat_model::{LineCol, LineIndex, NodeId, Span};
 use plat_syntax::{SourceFile, Token};
 use rayon::prelude::*;
 
@@ -26,6 +26,36 @@ pub struct Excerpt {
 pub struct Piece {
     pub token: Option<Token>,
     pub text: String,
+}
+
+/// A place in a file, counted from 1 like in an editor.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Position {
+    pub file: RelPath,
+    pub line: u32,
+    /// In UTF-16 units, so a tab is only one.
+    pub column: u32,
+}
+
+/// Where the names of a block are, or the beginning of a file. A block has one for each file that
+/// a part of it is in, with the main part first.
+///
+/// Packages, folders, namespaces and groups have none.
+pub(crate) fn positions(folder: &Folder, graph: &Graph, id: NodeId) -> Vec<Position> {
+    let origins = graph.origins().filter(|&(origin, ..)| origin == id);
+    let position = |(_, file, decl): (_, &RelPath, Option<u32>)| {
+        let SourceFile { text, lines, facts, .. } = &folder.sources[file];
+        let start = decl.map_or(0, |decl| facts.decls[decl as usize].name_span.start);
+        let LineCol { line, col } = lines.utf16(text, start);
+        Position { file: file.clone(), line: line + 1, column: col + 1 }
+    };
+    let mut positions: Vec<Position> = origins.map(position).collect();
+    positions.sort();
+    // All overloads of a function are in the same file.
+    positions.dedup_by(|next, first| next.file == first.file);
+    // People call the others something like `Order.Lines.cs`.
+    positions.sort_by_key(|position| position.file.as_str().len());
+    positions
 }
 
 /// The code of some blocks, as it was when the folder was read. A block can have several excerpts,

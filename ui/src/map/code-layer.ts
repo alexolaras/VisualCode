@@ -2,7 +2,7 @@ import { EditorState } from '@codemirror/state';
 import { Decoration, EditorView, lineNumbers, WidgetType } from '@codemirror/view';
 import type { Excerpt } from '../generated/Excerpt';
 import type { Area, Camera, Size } from './camera';
-import { type Code, hangingIndent, join, placeOn, TAB } from './code';
+import { type Code, fileAt, hangingIndent, join, placeOn, TAB } from './code';
 import css from './code.css?inline';
 import type { Color } from './palette';
 
@@ -24,6 +24,9 @@ export interface CodePlace {
 
 /** Returns the code of some blocks, in the same order. */
 export type ReadCode = (ids: number[]) => Promise<Excerpt[][]>;
+
+/** Called when someone clicks on the number of a line. */
+export type OpenLine = (file: string, line: number) => void;
 
 /**
  * The code of blocks, on top of the canvas.
@@ -49,6 +52,7 @@ export class CodeLayer {
   constructor(
     parent: HTMLElement,
     readonly read: ReadCode,
+    readonly onOpen: OpenLine,
     /** Called when there is something new to draw. */
     readonly onChange: () => void,
   ) {
@@ -126,7 +130,7 @@ export class CodeLayer {
     for (const [id, place] of places) {
       let panel = this.#panels.get(id);
       if (!panel) {
-        panel = new Panel(this.#root, place);
+        panel = new Panel(this.#root, place, this.onOpen);
         missing.push(id);
       }
       panel.at = place;
@@ -228,6 +232,7 @@ class Panel {
   constructor(
     readonly root: ShadowRoot,
     public at: CodePlace,
+    readonly onOpen: OpenLine,
   ) {
     this.#element.className = 'panel';
     this.#element.style.setProperty('--color', `rgb(${at.color.slice(0, 3).join(' ')})`);
@@ -276,7 +281,7 @@ class Panel {
     if (this.#code) {
       this.root.append(this.#element);
       this.#editor = new EditorView({
-        state: stateOf(this.#code),
+        state: stateOf(this.#code, this.onOpen),
         parent: this.#element,
         root: this.root,
       });
@@ -334,8 +339,9 @@ class Panel {
   }
 }
 
-function stateOf({ text, colors, numbers, files }: Code): EditorState {
-  const names = files.map(({ at, name }) =>
+function stateOf(code: Code, onOpen: OpenLine): EditorState {
+  const { text, colors, numbers, files } = code;
+  const names = (files.length > 1 ? files : []).map(({ at, name }) =>
     Decoration.widget({ widget: new FileName(name), block: true, side: -1 }).range(at),
   );
   const marks = colors.map(({ from, to, token }) => Decoration.mark({ class: token }).range(from, to));
@@ -355,7 +361,18 @@ function stateOf({ text, colors, numbers, files }: Code): EditorState {
       EditorView.decorations.of(Decoration.set(marks)),
       EditorView.decorations.of(Decoration.set(lines)),
       EditorView.decorations.of(Decoration.set(names)),
-      lineNumbers({ formatNumber: (line) => String(numbers[line - 1] ?? '') }),
+      lineNumbers({
+        formatNumber: (line) => String(numbers[line - 1] ?? ''),
+        domEventHandlers: {
+          click: ({ state: { doc } }, { from }, event) => {
+            // The first half of a double click may have been for the map.
+            if ((event as MouseEvent).detail === 1) {
+              onOpen(fileAt(code, from), numbers[doc.lineAt(from).number - 1]);
+            }
+            return true;
+          },
+        },
+      }),
     ],
   });
 }

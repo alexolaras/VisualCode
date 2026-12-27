@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Excerpt } from '../generated/Excerpt';
-import { hangingIndent, join, placeOn } from './code';
+import { fileAt, hangingIndent, join, placeOn } from './code';
 
 const excerpt = (
   file: string,
@@ -39,12 +39,14 @@ describe('join', () => {
       { at: 0, name: 'a.cs' },
       { at: 18, name: 'b.cs' },
     ]);
+    expect([0, 17, 18, 27].map((at) => fileAt(code, at))).toEqual(['a.cs', 'a.cs', 'b.cs', 'b.cs']);
     expect(code.start).toBe(9);
   });
 
-  it('names no file if there is only one', () => {
+  it('names each file once', () => {
     const code = join([excerpt('a.ts', 1, [null, 'f();']), excerpt('a.ts', 2, [null, 'g();'])]);
-    expect(code).toEqual({ text: 'f();\ng();', colors: [], numbers: [1, 2], files: [], start: 0 });
+    const files = [{ at: 0, name: 'a.ts' }];
+    expect(code).toEqual({ text: 'f();\ng();', colors: [], numbers: [1, 2], files, start: 0 });
   });
 
   it('finds where the code begins', () => {

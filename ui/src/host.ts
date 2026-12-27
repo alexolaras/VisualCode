@@ -6,6 +6,7 @@ import type { Launch } from './generated/Launch';
 import type { Listed } from './generated/Listed';
 import type { Listing } from './generated/Listing';
 import type { Opened } from './generated/Opened';
+import type { Position } from './generated/Position';
 import type { Search } from './generated/Search';
 import type { Settled } from './generated/Settled';
 import type { Traced } from './generated/Traced';
@@ -54,6 +55,10 @@ export const trace = (id: number) => invoke<Traced[]>('trace', { id });
 
 /** The code of some blocks, in the same order. */
 export const readCode = (ids: number[]) => invoke<Excerpt[][]>('read_code', { ids });
+
+/** Opens the user's editor there: the one with this name, or the one that is best for the language. */
+export const openInEditor = (position: Position, editor?: string) =>
+  invoke('open_in_editor', { position, editor });
 
 /** How many parts of the map have become hard to read. */
 export const countUntidy = () => invoke<number>('count_untidy');

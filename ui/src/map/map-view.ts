@@ -2,7 +2,7 @@ import { Application, Container, Graphics } from 'pixi.js';
 import type { Traced } from '../generated/Traced';
 import { approach, lastInBudget, rankWires } from './budget';
 import { type Area, type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
-import { CodeLayer, type CodePlace, type ReadCode } from './code-layer';
+import { CodeLayer, type CodePlace, type OpenLine, type ReadCode } from './code-layer';
 import { Letters } from './letters';
 import { BACKGROUND, blockColor, SELECTION } from './palette';
 import { follow, type Path, pathTo } from './path';
@@ -66,6 +66,8 @@ export class MapView {
   #codes: CodeLayer;
   /** Called with the id of the selected block. Its wires need an answer through `trace`. */
   onSelect: (id: number | undefined) => void = () => {};
+  /** Called when someone clicks on the number of a line of code. */
+  onOpen: OpenLine = () => {};
   #scheduled: number | undefined;
   #listeners = new AbortController();
 
@@ -89,7 +91,12 @@ export class MapView {
 
   private constructor(app: Application, parent: HTMLElement, readCode: ReadCode) {
     this.#app = app;
-    this.#codes = new CodeLayer(parent, readCode, () => this.#schedule());
+    this.#codes = new CodeLayer(
+      parent,
+      readCode,
+      (file, line) => this.onOpen(file, line),
+      () => this.#schedule(),
+    );
     this.#layer(0);
     app.renderer.on('resize', () => {
       if (!this.#moved) {

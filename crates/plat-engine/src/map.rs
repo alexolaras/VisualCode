@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use plat_model::{H128, LangId, NodeId, Tile};
 use plat_store::Saved;
 
-use crate::code::{Excerpt, code};
+use crate::code::{Excerpt, Position, code, positions};
 use crate::find::{Found, Names};
 use crate::groups::{self, is_outgrown};
 use crate::relations::{Relations, relations};
@@ -95,9 +95,10 @@ impl Map {
         trace(&self.graph, &self.references, &self.tiles, id)
     }
 
-    /// Whether there is any code for a block. Packages, folders, namespaces and groups have none.
-    pub fn has_code(&self, id: NodeId) -> bool {
-        self.graph.origins().any(|(origin, ..)| origin == id)
+    /// Where a block is in the code: one place in each file that has some of it. Packages, folders,
+    /// namespaces and groups have none.
+    pub fn positions(&self, id: NodeId) -> Vec<Position> {
+        positions(self.folder(), &self.graph, id)
     }
 
     /// The code of some blocks, as it was when the folder was read.
@@ -354,7 +355,10 @@ mod tests {
             ("start.ts", "run();\n"),
             ("Shop/Shop.csproj", "<Project />"),
             ("Shop/Order.cs", "namespace Shop;\n\npublic partial class Order { }\n"),
-            ("Shop/More.cs", "namespace Shop\n{\n    /// More.\n    partial class Order;\n}\n"),
+            (
+                "Shop/Order.More.cs",
+                "namespace Shop\n{\n    /// More.\n    partial class Order;\n}\n",
+            ),
         ];
         let project = Project::new("code", BOTH, &files);
         let map = project.open();
@@ -377,13 +381,22 @@ mod tests {
             &["start.ts:1 run();"],
             // Two parts, from different files.
             &[
-                "Shop/More.cs:3 /// More.\npartial class Order;",
+                "Shop/Order.More.cs:3 /// More.\npartial class Order;",
                 "Shop/Order.cs:3 public partial class Order { }",
             ],
             &[],
         ];
         assert_eq!(code, expected);
-        assert_eq!(ids.map(|id| map.has_code(id)), [true, true, true, false]);
+
+        let show = |Position { file, line, column }: &Position| format!("{file}:{line}:{column}");
+        let positions = ids.map(|id| map.positions(id).iter().map(show).collect::<Vec<_>>());
+        let expected: [&[&str]; 4] = [
+            &["a.ts:3:17"],
+            &["start.ts:1:1"],
+            &["Shop/Order.cs:3:22", "Shop/Order.More.cs:4:19"],
+            &[],
+        ];
+        assert_eq!(positions, expected);
 
         // The code belongs to the map. What happens to the file later changes nothing.
         project.write("start.ts", "stop();");

@@ -8,7 +8,7 @@ export interface Code {
   colors: { from: number; to: number; token: NonNullable<Piece['token']> }[];
   /** The number that each line has in its file. */
   numbers: number[];
-  /** Where another file begins, if the code comes from more than one. */
+  /** Where the code of each file begins. */
   files: { at: number; name: string }[];
   /** Where the code itself begins, after the comments in front of it. */
   start: number;
@@ -20,12 +20,11 @@ export function join(excerpts: readonly Excerpt[]): Code {
   const colors: Code['colors'] = [];
   const numbers: number[] = [];
   const files: Code['files'] = [];
-  const isFromOne = excerpts.every(({ file }) => file === excerpts[0].file);
   for (const [index, excerpt] of excerpts.entries()) {
     if (index > 0) {
       text += '\n';
     }
-    if (!isFromOne && excerpt.file !== excerpts[index - 1]?.file) {
+    if (excerpt.file !== excerpts[index - 1]?.file) {
       files.push({ at: text.length, name: excerpt.file });
     }
     let line = excerpt.line;
@@ -46,6 +45,10 @@ export function join(excerpts: readonly Excerpt[]): Code {
   }
   return { text, colors, numbers, files, start: start ?? 0 };
 }
+
+/** The file that some of the code comes from. */
+export const fileAt = ({ files }: Code, position: number): string =>
+  files.findLast(({ at }) => at <= position)?.name ?? '';
 
 /** How many columns a tab takes at most. */
 export const TAB = 4;

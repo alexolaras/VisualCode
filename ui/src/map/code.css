@@ -78,6 +78,12 @@
 .panel .cm-lineNumbers .cm-gutterElement {
   min-width: 2ch;
   padding: 0 10px;
+  cursor: pointer;
+}
+
+.panel .cm-lineNumbers .cm-gutterElement:hover {
+  color: #fff;
+  text-decoration: underline;
 }
 
 .file {

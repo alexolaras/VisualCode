@@ -9,6 +9,7 @@ use serde::Serialize;
 use tauri::State;
 use ts_rs::TS;
 
+use crate::editor::{Editors, Position};
 use crate::project::Current;
 
 /// Lists are not longer than this. Nobody reads more, and a package can have thousands of users.
@@ -61,8 +62,10 @@ pub(crate) struct Details {
     /// What the code says after its name, such as `(id: string): Promise<User>`.
     signature: String,
     lines: u32,
-    /// Whether [`read_code`] has something to show for it.
-    has_code: bool,
+    /// Where its code is, with one place for each file. Empty if [`read_code`] has nothing to show.
+    positions: Vec<Position>,
+    /// The names of the editors that can open it, the best one first.
+    editors: Vec<&'static str>,
     /// The blocks around it, outermost first, this time with its group.
     around: Vec<Around>,
     used_by: Listing<Related>,
@@ -97,7 +100,11 @@ pub(crate) fn find_blocks(
 
 /// `None` if there is no such block, because the map is a new one.
 #[tauri::command(async)]
-pub(crate) fn look_at(id: u32, current: State<'_, Current>) -> Result<Option<Details>, String> {
+pub(crate) fn look_at(
+    id: u32,
+    current: State<'_, Current>,
+    editors: State<'_, Editors>,
+) -> Result<Option<Details>, String> {
     let map = current.map()?;
     let graph = map.graph();
     let Some(id) = graph.ids().nth(id as usize) else { return Ok(None) };
@@ -116,7 +123,8 @@ pub(crate) fn look_at(id: u32, current: State<'_, Current>) -> Result<Option<Det
         kind: graph.kind(id),
         signature: node.signature.to_string(),
         lines: node.lines,
-        has_code: map.has_code(id),
+        positions: map.positions(id).into_iter().map(Position::from).collect(),
+        editors: editors.names(node.key.lang),
         around,
         used_by: list(&relations.used_by),
         behind: list(&relations.behind),

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::{fs, io};
 
+use crate::settings;
+
 pub(crate) struct Trust {
     /// Where the list is kept.
     file: PathBuf,
@@ -20,10 +22,9 @@ pub(crate) struct Trust {
 impl Trust {
     /// A list that is missing or damaged is an empty one. The user will be asked again.
     pub(crate) fn load(file: PathBuf, this_time: Option<PathBuf>) -> Trust {
-        let folders = fs::read(&file).ok().and_then(|list| serde_json::from_slice(&list).ok());
         Trust {
+            folders: Mutex::new(settings::load(&file)),
             file,
-            folders: Mutex::new(folders.unwrap_or_default()),
             this_time: this_time.and_then(|folder| fs::canonicalize(folder).ok()),
         }
     }
@@ -40,13 +41,7 @@ impl Trust {
     pub(crate) fn add(&self, folder: &Path) -> io::Result<()> {
         let mut folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
         folders.insert(fs::canonicalize(folder)?);
-        if let Some(parent) = self.file.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        // Written next to the old list first, so that a crash never leaves half of one.
-        let fresh = self.file.with_extension("new");
-        fs::write(&fresh, serde_json::to_vec_pretty(&*folders)?)?;
-        fs::rename(fresh, &self.file)
+        settings::save(&self.file, &*folders)
     }
 }
 

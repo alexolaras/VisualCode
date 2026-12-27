@@ -26,3 +26,4 @@ To change one, add a new page that replaces it. Do not rewrite the old one.
 | [0019](0019-a-budget-for-strong-wires.md) | Only the 150 heaviest wires on the screen are strong |
 | [0020](0020-blocks-show-their-signatures.md) | Blocks show their signatures once there is room to read them |
 | [0021](0021-blocks-show-their-code.md) | Blocks show their code when one gets close |
+| [0022](0022-code-opens-in-the-users-editor.md) | Code opens in the user's own editor |
