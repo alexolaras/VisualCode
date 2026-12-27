@@ -13,9 +13,11 @@ use serde_json::Value;
 use crate::corpus::REPOS;
 use crate::tools::{npm, run as run_program, servers};
 
-/// Sixty frames a second. Displays are never exactly on time, hence the tolerance.
-const BUDGET_MS: f64 = 16.7;
-const TOLERANCE: f64 = 1.03;
+/// A frame that takes longer came too late for a display with sixty frames a second.
+///
+/// They should take 16.7 ms, but the clock of macOS's web view only has whole milliseconds, so
+/// frames that are on time can seem to take 18. One that was left out takes 25 or more.
+const LATE_MS: f64 = 20.0;
 
 /// How long it may take until a map that was saved is there again, with its wires.
 const REOPEN_MS: f64 = 1000.0;
@@ -76,15 +78,11 @@ pub fn run() -> Result<()> {
             number(view, "worstMs")?,
             number(view, "workP95Ms")?,
         );
-        if p95 > BUDGET_MS * TOLERANCE {
+        if p95 > LATE_MS {
             slow.push(name);
         }
     }
-    ensure!(
-        slow.is_empty(),
-        "95% of frames should take at most {BUDGET_MS} ms: {}",
-        slow.join(", ")
-    );
+    ensure!(slow.is_empty(), "more than 5% of frames came late: {}", slow.join(", "));
     let again = measure(&program, &repo.path(), &data)?;
     let reopened = number(&again, "wiresMs")?;
     println!("opened again, with {} wires after {:.2} s", again["wires"], reopened / 1000.0);
