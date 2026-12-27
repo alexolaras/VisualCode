@@ -173,7 +173,7 @@ pub(crate) fn feed_code(grammar: Grammar, code: &str, out: &mut Hasher128) {
 }
 
 /// The parts of a declaration that its users do not see.
-fn bodies_of(decl: Node) -> Vec<Node> {
+pub(crate) fn bodies_of(decl: Node) -> Vec<Node> {
     if let Some(body) = decl.child_by_field_name("body") {
         return vec![body];
     }

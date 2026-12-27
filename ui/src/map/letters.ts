@@ -45,6 +45,14 @@ export class Letters {
   #y = 0;
   #rowHeight = 0;
 
+  /** How much room a line of text takes. */
+  widthOf(text: string, size: number): number {
+    return Array.from(text).reduce(
+      (width, character) => width + (this.#letter(character).advance * size) / SIZE,
+      0,
+    );
+  }
+
   /**
    * Adds the rectangles of a line of text to `rects` and `cells`, starting at
    * the top left corner `x`, `y`. Shortens the text if it is wider than `room`.

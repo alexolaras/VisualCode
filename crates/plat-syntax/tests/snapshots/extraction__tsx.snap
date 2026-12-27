@@ -6,10 +6,15 @@ clean parse: true
 
 declarations
     5-5   Type(Alias)          Props#
+          = { title: string; onClose?: () => void }
     5-5   Field                Props#title.
+          : string
     5-5   Field                Props#onClose.
+          ?: () => void
     7-23  Callable(Function)   Dialog().
+          ({ title, onClose }: Props)
    25-27  Callable(Function)   App().
+          ()
    29-31  Value                Memo=
 
 references

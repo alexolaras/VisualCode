@@ -5,11 +5,11 @@ import { type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
 import { Letters } from './letters';
 import { BACKGROUND, SELECTION } from './palette';
 import { follow, type Path, pathTo } from './path';
-import { Materials, ScopeView } from './scope-view';
+import { Materials, ScopeView, type Text } from './scope-view';
 import { countWires, type Tile } from './tile';
 
-/** Scopes that keep their names after they leave the screen. */
-const NAMES_KEPT = 200;
+/** How many texts to keep, some of them for scopes that are not on the screen any more. */
+const TEXTS_KEPT = 200;
 
 /** A press that moves less than this many pixels is a click. */
 const CLICK = 4;
@@ -32,8 +32,8 @@ export class MapView {
   #layers: Container[] = [];
   /** What the last picture was made of. */
   #shown = new Set<ScopeView>();
-  /** Scopes with names, the one seen longest ago first. */
-  #named = new Set<ScopeView>();
+  /** Names and signatures that there are, those seen longest ago first. */
+  #texts = new Set<Text>();
   #camera: Camera = { x: 0, y: 0, zoom: 1 };
   /** Whether anyone moved the map since all of it was shown. */
   #moved = false;
@@ -132,7 +132,7 @@ export class MapView {
     }
     this.#scopes.clear();
     this.#shown.clear();
-    this.#named.clear();
+    this.#texts.clear();
     this.#traced.clear();
     const ranks = rankWires(tiles);
     this.#wires = tiles.reduce((sum, tile) => sum + countWires(tile), 0);
@@ -198,10 +198,10 @@ export class MapView {
     }
   }
 
-  /** Draws the current state at once. Tells whether names are missing or wires still fade. */
+  /** Draws the current state at once. Tells whether text is missing or wires still fade. */
   draw(): boolean {
     const shown = new Set<ScopeView>();
-    let missing: ScopeView | undefined;
+    let missing: Text | undefined;
     let left = 0;
     const ranks: number[] = [];
     const visit = (scope: ScopeView) => {
@@ -214,15 +214,17 @@ export class MapView {
       const layer = this.#layer(scope.depth);
       scope.show(this.#camera, this.screen, visibility, layer);
       ranks.push(...scope.ranksInView(this.#camera, this.screen));
-      const readable = scope.namesAreReadable(this.#camera);
-      scope.namesVisible = readable;
-      if (readable && scope.hasNames) {
-        // Moves it to the end, away from the scopes that lose their names first.
-        this.#named.delete(scope);
-        this.#named.add(scope);
-      } else if (readable) {
-        missing ??= scope;
-        left++;
+      for (const text of scope.texts) {
+        const readable = text.isReadable(this.#camera);
+        text.visible = readable;
+        if (readable && text.isBuilt) {
+          // Moves it to the end, away from those that are dropped first.
+          this.#texts.delete(text);
+          this.#texts.add(text);
+        } else if (readable) {
+          missing ??= text;
+          left++;
+        }
       }
       scope.inside.forEach(visit);
     };
@@ -242,14 +244,14 @@ export class MapView {
       }
     }
     this.#shown = shown;
-    // One scope per frame keeps the movement smooth. Names appear within a moment.
+    // One per frame keeps the movement smooth. All of them appear within a moment.
     if (missing) {
-      missing.buildNames();
-      this.#named.add(missing);
-      const [oldest] = this.#named;
-      if (this.#named.size > NAMES_KEPT) {
-        oldest.dropNames();
-        this.#named.delete(oldest);
+      missing.build();
+      this.#texts.add(missing);
+      const [oldest] = this.#texts;
+      if (this.#texts.size > TEXTS_KEPT) {
+        oldest.drop();
+        this.#texts.delete(oldest);
       }
     }
     this.#drawFrame();

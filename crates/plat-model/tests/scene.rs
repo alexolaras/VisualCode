@@ -11,7 +11,7 @@ use plat_model::{NodeId, Tile, TileBlock, TileLine, TileWire};
 /// the format: change the reader too, then run with `UPDATE_FIXTURES=1`.
 #[test]
 fn packs_tiles_the_way_the_view_reads_them() {
-    let block = |id, x, name: &str, style| TileBlock {
+    let block = |id, x, name: &str, signature: &str, style| TileBlock {
         x,
         y: -8,
         width: 184,
@@ -20,6 +20,7 @@ fn packs_tiles_the_way_the_view_reads_them() {
         style,
         id: NodeId(id),
         name: name.into(),
+        signature: signature.into(),
     };
     let first = Tile {
         id: NodeId(7),
@@ -29,7 +30,7 @@ fn packs_tiles_the_way_the_view_reads_them() {
         scale: 1.0,
         width: 432,
         height: 40,
-        blocks: vec![block(8, 0, "main", 1), block(9, 248, "größe→", 2)],
+        blocks: vec![block(8, 0, "main", "", 1), block(9, 248, "größe→", "(π: number)", 2)],
         wires: vec![
             TileWire { from: None, to: Some(0), count: 2, line: 2 },
             TileWire { from: Some(0), to: Some(1), count: 3, line: 1 },
@@ -46,7 +47,7 @@ fn packs_tiles_the_way_the_view_reads_them() {
         x: 12.5,
         y: 30.25,
         scale: 0.1,
-        blocks: vec![block(10, 0, "", 3)],
+        blocks: vec![block(10, 0, "", ": string", 3)],
         wires: vec![],
         lines: vec![],
         ..first.clone()

@@ -57,6 +57,8 @@ pub(crate) struct Related {
 pub(crate) struct Details {
     name: String,
     kind: &'static str,
+    /// What the code says after its name, such as `(id: string): Promise<User>`.
+    signature: String,
     lines: u32,
     /// The blocks around it, outermost first, this time with its group.
     around: Vec<Around>,
@@ -109,6 +111,7 @@ pub(crate) fn look_at(id: u32, current: State<'_, Current>) -> Result<Option<Det
     Ok(Some(Details {
         name: node.name.to_string(),
         kind: graph.kind(id),
+        signature: node.signature.to_string(),
         lines: node.lines,
         around,
         used_by: list(&relations.used_by),

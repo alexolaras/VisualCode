@@ -40,6 +40,8 @@ pub struct TileBlock {
     /// If the block has contents, they are in the tile with the same id.
     pub id: NodeId,
     pub name: Name,
+    /// What the code says after the name. Empty if there is nothing to show.
+    pub signature: Name,
 }
 
 /// All references from one block to another, drawn as one wire.
@@ -70,7 +72,7 @@ impl TileLine {
 }
 
 impl Tile {
-    const MAGIC: u32 = u32::from_le_bytes(*b"PLT4");
+    const MAGIC: u32 = u32::from_le_bytes(*b"PLT5");
     const HEADER: usize = 64;
 
     /// Appends the packed form. Tiles can be sent several in one message, since
@@ -89,16 +91,19 @@ impl Tile {
     ///     style of each block                                   u32
     ///     id of each block                                      u32
     ///     where the name of each block ends in the text         u32
+    ///     where the signature of each block ends in the text    u32
     ///     from, to, count, last line of each wire               u32
     ///         (from or to is all ones if that is outside)
     ///     x, y of the start and the end of each line            i32
     ///     the line before each line (all ones if none)          u32
-    ///     names as UTF-8, padded with zeros
+    ///     all names and then all signatures as UTF-8, padded with zeros
     /// ```
     pub fn encode(&self, out: &mut Vec<u8>) {
-        let text: usize = self.blocks.iter().map(|block| block.name.len()).sum();
+        let names = self.blocks.iter().map(|block| &block.name);
+        let texts = names.chain(self.blocks.iter().map(|block| &block.signature));
+        let text: usize = texts.clone().map(|text| text.len()).sum();
         let length = Self::HEADER
-            + self.blocks.len() * 32
+            + self.blocks.len() * 36
             + self.wires.len() * 16
             + self.lines.len() * 20
             + text.next_multiple_of(4);
@@ -121,8 +126,8 @@ impl Tile {
         self.blocks.iter().for_each(|block| words(out, &[block.style]));
         self.blocks.iter().for_each(|block| words(out, &[block.id.0]));
         let mut end = 0;
-        for block in &self.blocks {
-            end += block.name.len() as u32;
+        for text in texts.clone() {
+            end += text.len() as u32;
             words(out, &[end]);
         }
         for TileWire { from, to, count, line } in &self.wires {
@@ -131,7 +136,7 @@ impl Tile {
         }
         self.lines.iter().for_each(|line| words(out, &line.ends.map(|end| end as u32)));
         self.lines.iter().for_each(|line| words(out, &[line.before.unwrap_or(u32::MAX)]));
-        self.blocks.iter().for_each(|block| out.extend(block.name.as_bytes()));
+        texts.for_each(|text| out.extend(text.as_bytes()));
         out.resize(start + length, 0);
     }
 }

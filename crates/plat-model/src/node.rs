@@ -23,6 +23,9 @@ pub struct Node {
     pub kind: NodeKind,
     /// What to call it on the map. The key may say more.
     pub name: Name,
+    /// What the code says after the name, such as `(id: string): Promise<User>`. Empty if there is
+    /// nothing to say, and for blocks that are not declarations.
+    pub signature: Name,
     /// How many lines of code it stands for.
     pub lines: u32,
 }

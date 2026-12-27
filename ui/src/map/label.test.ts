@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { fitLabel, placeLabel } from './label';
+import { fitLabel, linesOf, placeLabel } from './label';
 
 test('breaks names between words, and only if that makes them larger', () => {
   expect(fitLabel('fractional-indexing', 100, 100).lines).toEqual(['fractional-', 'indexing']);
@@ -26,4 +26,15 @@ test('stays inside its box', () => {
       expect(y).toBeGreaterThanOrEqual(-height / 2 - 0.001);
     }
   }
+});
+
+test('breaks longer text between words, and words only if they fit on no line', () => {
+  // Ten letters per line.
+  const lines = (text: string, most = 9) => linesOf(text, 63, 10, most);
+  expect(lines('(id: string): User')).toEqual(['(id:', 'string):', 'User']);
+  expect(lines(': ExcalidrawElement')).toEqual([': Excalidr', 'awElement']);
+  expect(lines('(a, b) => void')).toEqual(['(a, b) =>', 'void']);
+  expect(lines('()')).toEqual(['()']);
+  // The rest is for whoever writes the line to cut off.
+  expect(lines('one two three four five six', 2)).toEqual(['one two', 'three four five six']);
 });

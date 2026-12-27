@@ -125,10 +125,11 @@ impl Graph {
 
         let mut graph = Graph { nodes: Vec::new(), children: Vec::new(), files: HashMap::new() };
         let lines: Vec<u32> = self.nodes.iter().map(|node| node.lines).collect();
-        for (old, Node { key, parent, kind, name, .. }) in self.ids().zip(self.nodes) {
+        for (old, Node { key, parent, kind, name, signature, .. }) in self.ids().zip(self.nodes) {
             let around = parent.map(|parent| moved[parent.index()]);
             let id = graph.add(group_of.get(&old).copied().or(around), kind, name, key);
             graph.nodes[id.index()].lines = lines[old.index()];
+            graph.nodes[id.index()].signature = signature;
             for Group { key, name, members } in groups.get(&old).into_iter().flatten() {
                 let group = graph.add(Some(id), NodeKind::Group, name.clone(), key.clone());
                 let lines = members.iter().map(|member| lines[member.index()]);
@@ -249,7 +250,7 @@ impl Graph {
         if let Some(parent) = parent {
             self.children[parent.index()].push(id);
         }
-        self.nodes.push(Node { key, parent, kind, name, lines: 0 });
+        self.nodes.push(Node { key, parent, kind, name, signature: Name::default(), lines: 0 });
         self.children.push(Vec::new());
         id
     }
@@ -406,7 +407,12 @@ impl Graph {
             self.add(Some(parent), decl.kind, name, SymbolKey { dup, ..key });
         }
         // Its container is in the same file, and has counted these lines already.
-        self.nodes[id.index()].lines += lines(source, decl);
+        let node = &mut self.nodes[id.index()];
+        node.lines += lines(source, decl);
+        // Of several overloads or parts, the first one that says something speaks for all.
+        if node.signature.is_empty() {
+            node.signature = decl.signature.clone();
+        }
         id
     }
 }

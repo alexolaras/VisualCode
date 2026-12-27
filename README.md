@@ -43,6 +43,9 @@ we lose nothing, not that the compiler is right.
 | Find a block | **Ctrl+F**, or **⌘F** on a Mac, then a part of its name, or `gEAC` for `getElementAbsoluteCoords`, or `App.render` for a method of a class |
 | See what depends on a block | Click it. The list on the left has all users, and a click on one of them flies there |
 
+When you get closer, a block also says what the code has after its name: the parameters and the result of a function, the
+type of a property, or what a class extends. If it does not fit, click the block to read it on the left.
+
 On the left of a block are the wires of those who use it, and on the right those to what it uses. Wires of one block run
 together until they part. A dot marks where they do, and without one they only cross. The larger dots on the sides of
 packages, files and classes are pins: wires go on through them to what they are about.

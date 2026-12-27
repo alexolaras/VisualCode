@@ -27,6 +27,30 @@ export function fitLabel(name: string, width: number, height: number): Label {
   return best;
 }
 
+/**
+ * Breaks text between words, to write it from the left in a box of some width. If there would be
+ * more than `most` lines, the last one has all of the rest and is too long.
+ */
+export function linesOf(text: string, width: number, size: number, most: number): string[] {
+  // A bit more than a letter needs. Fonts are not all the same.
+  const letters = Math.max(1, Math.floor(width / (size * LETTER * 1.04)));
+  const lines = [''];
+  for (const word of text.split(' ')) {
+    const last = lines[lines.length - 1];
+    const joined = last === '' ? word : `${last} ${word}`;
+    if (joined.length <= letters) {
+      lines[lines.length - 1] = joined;
+    } else if (word.length <= letters) {
+      lines.push(word);
+    } else {
+      // It has to be broken anyway, so it can just as well begin on this line.
+      const pieces = joined.match(new RegExp(`.{1,${letters}}`, 'gu')) ?? [];
+      lines.splice(-1, 1, ...pieces);
+    }
+  }
+  return lines.length <= most ? lines : [...lines.slice(0, most - 1), lines.slice(most - 1).join(' ')];
+}
+
 function wrap(words: readonly string[], letters: number): string[] {
   const lines: string[] = [];
   for (const word of words) {

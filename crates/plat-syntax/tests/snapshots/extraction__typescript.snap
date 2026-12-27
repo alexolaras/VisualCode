@@ -6,44 +6,72 @@ clean parse: true
 
 declarations
     6-12  Type(Interface)      LoaderOptions#
+          extends Base, ns.Other<string>
     8-8   Field                LoaderOptions#root.
+          : string
     9-9   Field                LoaderOptions#quoted-name.
+          ?: number
    10-10  Callable(Method)     LoaderOptions#onLoad().
+          (file: string): void
    11-11  Field                LoaderOptions#nested.
+          : { inner: boolean }
    14-14  Type(Alias)          Result#
+          <T> = { ok: true; value: T } | { ok: false; error: Error }
    15-15  Type(Alias)          Shape#
+          = { kind: "square"; size: number }
    15-15  Field                Shape#kind.
+          : "square"
    15-15  Field                Shape#size.
+          : number
    17-20  Type(Enum)           Mode#
    18-18  Field                Mode#Fast.
    19-19  Field                Mode#Safe.
    22-22  Callable(Function)   ambient().
+          (x: number): string
    23-25  Module               `virtual:env`/
    26-28  Module               Util/
    27-27  Callable(Function)   Util/deep().
+          ()
    30-30  Callable(Function)   overload().
+          (a: string): void
    31-31  Callable(Function)   overload().
+          (a: number): void
    32-35  Callable(Function)   overload().
+          (a: unknown)
    33-33  Callable(Function)   overload().local().
+          ()
    37-60  Type(Class)          Loader#
+          <T extends Shape> extends EventEmitter implements Disposable, ns.Closer<T>
    38-38  Field                Loader#`#count`.
    39-39  Field                Loader#cache.
+          : Map<string, T>
    40-40  Callable(Method)     Loader#handler().
+          (event: Event)
    42-46  Callable(Method)     Loader#constructor().
+          (private readonly options: LoaderOptions)
    48-53  Callable(Method)     Loader#load().
+          (file: string): Promise<T>
    55-55  Callable(Method)     Loader#size().
+          (): number
    56-58  Callable(Method)     Loader#`[Symbol.toStringTag]`().
+          ()
    59-59  Callable(Method)     Loader#`#secret`().
+          ()
    62-62  Callable(Function)   createLoader().
+          (options: LoaderOptions)
    63-72  Value                actionSave=
    65-68  Callable(Function)   actionSave=perform().
+          (state)
    69-71  Callable(Function)   actionSave=keyTest().
+          (event)
    74-74  Value                c=
    75-75  Value                counter=
    76-76  Type(Class)          default#
    82-82  Callable(Function)   lazy().
+          ()
    85-85  Value                limits=
    87-93  Callable(Function)   drain().
+          (queue: Shape["size"][], { deep, inner: near }: LoaderOptions["nested"])
 
 references
   1:8    Import       fs                   in (file)

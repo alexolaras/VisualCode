@@ -7,10 +7,13 @@ clean parse: true
 declarations
     4-11  Type(Class)          Program# (partial)
     8-11  Callable(Method)     Program#Configure().
+          (WebApplicationBuilder builder): void
    13-16  Type(Class)          Program# (partial)
    15-15  Callable(Method)     Program#OnStarted(). (partial)
+          (): void
    18-21  Type(Class)          ShopOptions#
    20-20  Field                ShopOptions#Name.
+          : string? { get; set; }
 
 references
   4:15   Read         WebApplication       in Program#

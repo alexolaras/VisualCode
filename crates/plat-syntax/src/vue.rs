@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use plat_model::{DeclHashes, H128, Hasher128, RefKind, Span};
+use plat_model::{DeclHashes, H128, Hasher128, Name, RefKind, Span};
 
 use crate::Grammar;
 use crate::extract::{Alias, Decl, FUNCTION, FileFacts, Site, extract};
@@ -36,6 +36,7 @@ pub(crate) fn extract_component(text: &str) -> FileFacts {
                     kind: FUNCTION,
                     name: text[name.clone()].into(),
                     arity: 0,
+                    signature: Name::default(),
                     is_partial: false,
                     parent: None,
                     impl_header: None,

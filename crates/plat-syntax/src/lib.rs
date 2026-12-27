@@ -7,6 +7,7 @@ mod extract;
 mod grammar;
 mod hashing;
 mod locals;
+mod signature;
 mod source;
 mod surroundings;
 mod vue;

@@ -154,6 +154,7 @@ export function Sidebar({ selected, version, note, onGo, onProblem }: Props) {
             ))}
           </nav>
           <h2>{details.name}</h2>
+          {details.signature && <code>{details.signature}</code>}
           <p>
             {details.kind}, {details.lines.toLocaleString()} {details.lines === 1 ? 'line' : 'lines'}
           </p>

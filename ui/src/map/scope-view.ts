@@ -11,7 +11,6 @@ import {
 import type { Traced } from '../generated/Traced';
 import { LAST, passesThrough } from './budget';
 import type { Area, Camera, Size } from './camera';
-import { fitLabel, placeLabel } from './label';
 import type { Letters } from './letters';
 import { blockColor } from './palette';
 import {
@@ -24,19 +23,12 @@ import {
   WIRE_FRAGMENT,
   WIRE_VERTEX,
 } from './shaders';
-import { nameOf, type Tile } from './tile';
+import type { Tile } from './tile';
 import { allStrokes, type Strokes, tracedStrokes } from './wires';
+import { largestName, largestSignature, type Writing, writeNames, writeSignatures } from './writing';
 
-/** Height of a name and the space before it, as shares of the title of its block. */
-const NAME_HEIGHT = 1 / 2;
-const NAME_LEFT = 5 / 16;
-const NAME_TOP = 9 / 32;
-
-/** As long as a container is closed, its name fills this much of its width and height. */
-const LABEL_WIDTH = 0.84;
-const LABEL_HEIGHT = 0.6;
-/** But it is never larger than this, as a share of the height. */
-const LARGEST_LABEL = 0.24;
+/** How strong signatures are. They must not compete with names. */
+const SIGNATURE_OPACITY = 0.7;
 
 /**
  * Wires of a scope this many times larger than the screen begin to fade. Most of them only pass
@@ -77,7 +69,7 @@ export class Materials {
 }
 
 /**
- * Draws one scope: its blocks, wires and names each take a single draw call.
+ * Draws one scope: its blocks, wires, names and signatures each take a single draw call.
  *
  * Nothing is built before the scope is on the screen for the first time. Most never are.
  */
@@ -90,14 +82,14 @@ export class ScopeView {
   readonly x: number;
   readonly y: number;
   readonly scale: number;
+  /** Its names and its signatures. */
+  readonly texts: readonly Text[];
   readonly #materials: Materials;
-  readonly #largestName: number;
   #container: Container | undefined;
   #wires: Mesh<Geometry, Shader> | undefined;
   #traced: readonly Traced[] = [];
   /** The same as something to look at. */
   #highlighted: Mesh<Geometry, Shader> | undefined;
-  #names: Mesh<Geometry, Shader> | undefined;
 
   constructor(
     readonly tile: Tile,
@@ -112,12 +104,14 @@ export class ScopeView {
     this.scale = tile.scale * outer.scale;
     this.depth = outer.depth + 1;
     this.#materials = materials;
-    // A block without contents has only its title. Any label is smaller than this.
-    this.#largestName = tile.titles.reduce(
-      (largest, title, block) =>
-        Math.max(largest, title * NAME_HEIGHT, tile.rects[block * 4 + 3] * LARGEST_LABEL),
-      0,
-    );
+    const contents = () => new Map(this.inside.map((scope) => [scope.tile.id, scope.size / this.scale]));
+    const { letters } = materials;
+    this.texts = [
+      new Text(this, materials, largestName(tile), 1, () => writeNames(tile, contents(), letters)),
+      new Text(this, materials, largestSignature(tile), SIGNATURE_OPACITY, () =>
+        writeSignatures(tile, contents(), letters),
+      ),
+    ];
     around?.inside.push(this);
   }
 
@@ -215,66 +209,10 @@ export class ScopeView {
     }
   }
 
-  namesAreReadable(camera: Camera): boolean {
-    return this.#largestName * this.scale * camera.zoom >= SMALLEST_LETTERS;
-  }
-
-  get hasNames(): boolean {
-    return this.#names !== undefined;
-  }
-
-  set namesVisible(visible: boolean) {
-    if (this.#names) {
-      this.#names.visible = visible;
-    }
-  }
-
-  buildNames() {
-    const { tile } = this;
-    const { letters } = this.#materials;
-    const rects: number[] = [];
-    const cells: number[] = [];
-    const looks: number[] = [];
-    const contents = new Map(this.inside.map((scope) => [scope.tile.id, scope.size / this.scale]));
-    for (let block = 0; block < tile.styles.length; block++) {
-      const [x, y, width, height] = tile.rects.subarray(block * 4, block * 4 + 4);
-      const name = nameOf(tile, block);
-      const title = tile.titles[block];
-      const opens = contents.get(tile.ids[block]) ?? 0;
-      const finish = (size: number, look: number) => {
-        while (looks.length < rects.length / 2) {
-          looks.push(size, look);
-        }
-      };
-      const [size, left] = [title * NAME_HEIGHT, title * NAME_LEFT];
-      letters.write(name, x + left, y + title * NAME_TOP, size, width - 2 * left, rects, cells);
-      finish(size, opens);
-      if (opens > 0) {
-        const label = fitLabel(name, width * LABEL_WIDTH, height * LABEL_HEIGHT);
-        label.size = Math.min(label.size, height * LARGEST_LABEL);
-        for (const line of placeLabel(label, x + width / 2, y + height / 2)) {
-          letters.write(line.text, line.x, line.y, label.size, width, rects, cells);
-        }
-        finish(label.size, -opens);
-      }
-    }
-    const attributes = {
-      aRect: new Float32Array(rects),
-      aCell: new Float32Array(cells),
-      aLook: new Float32Array(looks),
-    };
-    this.#names = squares(rects.length / 4, attributes, this.#materials, this.#materials.names);
-    this.#container?.addChild(this.#names);
-  }
-
-  dropNames() {
-    const names = this.#names;
-    this.#names = undefined;
-    names?.geometry.destroy();
-    names?.destroy();
-  }
-
   destroy() {
+    this.texts.forEach((text) => {
+      text.drop();
+    });
     for (const mesh of this.#container?.removeChildren() ?? []) {
       (mesh as Mesh<Geometry, Shader>).geometry.destroy();
       mesh.destroy();
@@ -283,7 +221,11 @@ export class ScopeView {
     this.#container = undefined;
     this.#wires = undefined;
     this.#highlighted = undefined;
-    this.#names = undefined;
+  }
+
+  /** Adds something on top of the blocks. */
+  add(mesh: Mesh<Geometry, Shader>) {
+    this.#container?.addChild(mesh);
   }
 
   #build(): Container {
@@ -294,6 +236,56 @@ export class ScopeView {
     }
     container.addChild(blockMesh(this.tile, this.#materials));
     return container;
+  }
+}
+
+/**
+ * Text on the blocks of a scope.
+ *
+ * It takes time and memory, so there is none until people get close enough to read it.
+ */
+export class Text {
+  #mesh: Mesh<Geometry, Shader> | undefined;
+
+  constructor(
+    readonly scope: ScopeView,
+    readonly materials: Materials,
+    /** The size of its largest letters, in the coordinates of the scope. Zero if there are none. */
+    readonly largest: number,
+    readonly opacity: number,
+    readonly write: () => Writing,
+  ) {}
+
+  isReadable(camera: Camera): boolean {
+    return this.largest * this.scope.scale * camera.zoom >= SMALLEST_LETTERS;
+  }
+
+  get isBuilt(): boolean {
+    return this.#mesh !== undefined;
+  }
+
+  set visible(visible: boolean) {
+    if (this.#mesh) {
+      this.#mesh.visible = visible;
+    }
+  }
+
+  build() {
+    const { rects, cells, looks } = this.write();
+    const attributes = {
+      aRect: new Float32Array(rects),
+      aCell: new Float32Array(cells),
+      aLook: new Float32Array(looks),
+    };
+    this.#mesh = squares(rects.length / 4, attributes, this.materials, this.materials.names);
+    this.#mesh.alpha = this.opacity;
+    this.scope.add(this.#mesh);
+  }
+
+  drop() {
+    this.#mesh?.geometry.destroy();
+    this.#mesh?.destroy();
+    this.#mesh = undefined;
   }
 }
 

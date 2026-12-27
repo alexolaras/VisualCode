@@ -7,10 +7,15 @@ clean parse: true
 declarations
     1-7   Callable(Function)   template().
    17-19  Callable(Function)   data().
+          ()
    21-23  Callable(Function)   title().
+          ()
    26-28  Callable(Function)   id().
+          (next)
    31-33  Callable(Function)   open().
+          ()
    34-34  Callable(Function)   load().
+          async (id)
 
 references
   2:35   Call         open                 in template().

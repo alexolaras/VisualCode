@@ -286,6 +286,53 @@ mod tests {
         assert_eq!(again.with_answers(&answers).tiles, first.tiles);
     }
 
+    /// Every block with a signature, by name.
+    fn signatures(map: &Map) -> BTreeMap<&str, &str> {
+        let blocks = map.tiles.iter().flat_map(|tile| &tile.blocks);
+        let blocks = blocks.filter(|block| !block.signature.is_empty());
+        blocks.map(|block| (block.name.as_str(), block.signature.as_str())).collect()
+    }
+
+    #[test]
+    fn blocks_have_the_signatures_of_their_declarations() {
+        let code = "
+            export function load(id: string): number;
+            export function load(id: number, again: boolean): number;
+            export function load(id: any) { return 1 }
+            export type Size = { width: number };
+            export type Id = string | number;
+            const plain = 4;";
+        let project = Project::new("signatures", &[LangId::TypeScript], &[("a.ts", code)]);
+        let map = project.open();
+        // Several overloads share one block. What `Size` consists of is inside it.
+        let expected =
+            [("Id", "= string | number"), ("load", "(id: string): number"), ("width", ": number")];
+        assert_eq!(signatures(&map), expected.into());
+
+        // They do not change how large blocks are, or where.
+        let places = |map: &Map| -> Vec<_> {
+            let blocks = map.tiles.iter().flat_map(|tile| &tile.blocks);
+            blocks.map(|block| (block.x, block.y, block.width, block.height)).collect()
+        };
+        let before = places(&map);
+        project.write("a.ts", &code.replace("id: string", "id: Record<string, string>"));
+        let map = project.open();
+        assert_eq!(signatures(&map)["load"], "(id: Record<string, string>): number");
+        assert_eq!(places(&map), before);
+    }
+
+    #[test]
+    fn blocks_in_groups_keep_their_signatures() {
+        let function = |index| format!("export function f{index}(a{index}: number) {{}}\n");
+        let code: String = (0..100).map(function).collect();
+        let project = Project::new("grouped", &[LangId::TypeScript], &[("a.ts", &code)]);
+        let map = project.open();
+        assert!(map.graph.ids().any(|id| map.graph.node(id).kind == NodeKind::Group));
+        let signatures = signatures(&map);
+        assert_eq!(signatures.len(), 100);
+        assert_eq!(signatures["f73"], "(a73: number)");
+    }
+
     #[test]
     fn a_block_shows_its_references_on_their_whole_way() {
         let project = Project::new("trace", TS, &SHOP);

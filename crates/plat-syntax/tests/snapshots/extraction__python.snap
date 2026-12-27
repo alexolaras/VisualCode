@@ -7,16 +7,26 @@ clean parse: true
 declarations
    13-13  Value                LIMIT=
    14-14  Value                NAMES=
+          : list[str]
    15-15  Type(Alias)          Pairs#
+          = list[tuple[str, int]]
    18-24  Callable(Function)   helper().
+          (x: int, *, flag: bool = False) -> str
    21-22  Callable(Function)   helper().inner().
+          (y)
    27-46  Type(Class)          Service#
+          (Base, abc.ABC, metaclass=Meta)
    31-31  Field                Service#name.
+          : str
    32-32  Field                Service#retries.
+          : int
    33-33  Field                Service#table.
    35-38  Callable(Method)     Service#__init__().
+          (self, repo: Repo) -> None
    40-42  Callable(Method)     Service#url().
+          (self) -> str
    44-46  Callable(Method)     Service#fetch().
+          (self, ids: Iterable[int]) -> Map[str, User]
 
 references
   4:11   Import       path                 in (file)

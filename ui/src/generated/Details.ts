@@ -6,7 +6,11 @@ import type { Related } from "./Related";
 /**
  * Everything about a selected block.
  */
-export type Details = { name: string, kind: string, lines: number, 
+export type Details = { name: string, kind: string, 
+/**
+ * What the code says after its name, such as `(id: string): Promise<User>`.
+ */
+signature: string, lines: number, 
 /**
  * The blocks around it, outermost first, this time with its group.
  */

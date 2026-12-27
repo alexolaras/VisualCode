@@ -518,6 +518,7 @@ mod tests {
             parent: None,
             kind: NodeKind::Type(TypeFlavor::Class),
             name: "Shop".into(),
+            signature: Name::default(),
             lines: 0,
         };
         let members: Vec<Member> = names.iter().map(|name| member(Part::Functions, name)).collect();

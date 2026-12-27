@@ -6,32 +6,52 @@ clean parse: true
 
 declarations
     8-17  Type(Struct)         Searcher#
+          <'a, M: Matcher>
    13-14  Field                Searcher#matcher.
+          : M
    15-15  Field                Searcher#lines.
+          : Vec<&'a str>
    16-16  Field                Searcher#seen.
+          : Map<String, usize>
    19-19  Type(Struct)         Pair#
    21-25  Type(Enum)           Outcome#
+          <T>
    22-22  Field                Outcome#Found.
    23-23  Field                Outcome#Missing.
    23-23  Field                Outcome#Missing.reason.
+          : String
    24-24  Field                Outcome#Skipped.
    27-34  Type(Trait)          Matcher#
+          : Clone + std::fmt::Debug + Into<String>
    28-28  Type(Alias)          Matcher#Error#
    29-29  Value                Matcher#LIMIT=
+          : usize
    30-30  Callable(Method)     Matcher#find().
+          (&self, text: &str) -> Option<usize>
    31-33  Callable(Method)     Matcher#is_match().
+          (&self, text: &str) -> bool
    37-40  Callable(Method)     Searcher#new().
+          (matcher: M) -> Self
    42-47  Callable(Method)     Searcher#guess().
+          () -> usize
    43-45  Callable(Function)   Searcher#guess().inner().
+          (x: usize) -> usize
    49-57  Callable(Method)     Searcher#run().
+          (&mut self, sink: &mut dyn Sink) -> Result<(), M::Error>
    61-61  Callable(Method)     Searcher#[Drop]drop().
+          (&mut self)
    65-67  Callable(Method)     Outcome#[`From<std::io::Error>`]from().
+          (error: std::io::Error) -> Self
    71-73  Callable(Method)     Outcome#[`From<fmt::Error>`]from().
+          (_: fmt::Error) -> Self
    76-80  Macro                twice!
    82-82  Value                GLOBAL=
+          : usize
    84-84  Type(Alias)          Alias#
+          <T> = Outcome<Vec<T>>
    86-94  Module               tests/
    90-93  Callable(Function)   tests/works().
+          ()
 
 references
   2:24   Import       self                 in (file)

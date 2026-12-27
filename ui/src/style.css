@@ -194,6 +194,18 @@ details ul {
   font-size: 16px;
 }
 
+.sidebar code {
+  display: block;
+  margin: 2px 0 6px;
+  font:
+    12px / 1.4 ui-monospace,
+    "Cascadia Mono",
+    Consolas,
+    Menlo,
+    monospace;
+  color: #b4c0d4;
+}
+
 .sidebar h3 {
   position: sticky;
   top: 0;

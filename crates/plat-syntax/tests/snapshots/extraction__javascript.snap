@@ -6,13 +6,20 @@ clean parse: true
 
 declarations
     3-15  Type(Class)          Store#
+          extends base.Emitter
     7-7   Field                Store#items.
     8-8   Callable(Method)     Store#add().
+          (item)
     9-11  Callable(Method)     Store#create().
+          ()
    12-14  Callable(Method)     Store#entries().
+          ()
    17-17  Type(Class)          Child#
+          extends Store
    20-22  Callable(Function)   legacy().
+          ()
    23-23  Callable(Function)   stream().
+          ()
    24-24  Value                view=
 
 references

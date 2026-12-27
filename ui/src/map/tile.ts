@@ -33,6 +33,8 @@ export interface Tile {
   linesBefore: Uint32Array;
   /** Where the name of each block ends in `text`. */
   nameEnds: Uint32Array;
+  /** The same for its signature. All of them come after all names. */
+  signatureEnds: Uint32Array;
   text: Uint8Array;
 }
 
@@ -44,7 +46,7 @@ export const FINE = 8;
 /** Where there is no line or block to refer to. */
 export const NONE = 0xffffffff;
 
-const MAGIC = 0x34544c50; // "PLT4"
+const MAGIC = 0x35544c50; // "PLT5"
 const HEADER = 64;
 
 /** Reads all tiles in a message. The format is described at `Tile::encode` in plat-model. */
@@ -80,6 +82,7 @@ export function readTiles(message: ArrayBuffer): Tile[] {
       styles: new Uint32Array(message, next(blocks * 4), blocks),
       ids: new Uint32Array(message, next(blocks * 4), blocks),
       nameEnds: new Uint32Array(message, next(blocks * 4), blocks),
+      signatureEnds: new Uint32Array(message, next(blocks * 4), blocks),
       wires: new Uint32Array(message, next(wires * 16), wires * 4),
       lines: new Int32Array(message, next(lines * 16), lines * 4),
       linesBefore: new Uint32Array(message, next(lines * 4), lines),
@@ -109,4 +112,10 @@ const utf8 = new TextDecoder();
 export function nameOf(tile: Tile, block: number): string {
   const start = block === 0 ? 0 : tile.nameEnds[block - 1];
   return utf8.decode(tile.text.subarray(start, tile.nameEnds[block]));
+}
+
+/** What the code says after the name, such as `(id: string): Promise<User>`. Often empty. */
+export function signatureOf({ nameEnds, signatureEnds, text }: Tile, block: number): string {
+  const start = block === 0 ? nameEnds[nameEnds.length - 1] : signatureEnds[block - 1];
+  return utf8.decode(text.subarray(start, signatureEnds[block]));
 }

@@ -11,6 +11,7 @@ use crate::Grammar;
 use crate::grammar::{Capture, Syntax};
 use crate::hashing::DeclHasher;
 use crate::locals::Locals;
+use crate::signature::signature;
 use crate::surroundings::Surroundings;
 use crate::vue::extract_component;
 
@@ -33,6 +34,8 @@ pub struct Decl {
     /// How many type parameters belong to the name. In C#, `Result` and `Result<T>` are two
     /// different types. Zero in languages that do not allow this.
     pub arity: u32,
+    /// What it says about itself after its name, such as `(id: string): Promise<User>`.
+    pub signature: Name,
     /// Whether another declaration may be the rest of it, as C#'s `partial` says.
     pub is_partial: bool,
     /// Index of the enclosing declaration.
@@ -340,6 +343,7 @@ impl<'tree> Captured<'tree> {
                         kind,
                         name: TOP_LEVEL.into(),
                         arity: 0,
+                        signature: Name::default(),
                         // It can have more members in `partial class Program`.
                         is_partial: true,
                         parent: None,
@@ -377,9 +381,11 @@ impl<'tree> Captured<'tree> {
                 _ => None,
             };
             let index = decls.len() as u32;
+            let signature = signature(text, raw.node, raw.name, kind);
             decls.push(Decl {
                 kind,
                 name,
+                signature,
                 arity: if matches!(kind, NodeKind::Type(_)) { arity(raw.node) } else { 0 },
                 is_partial: is_partial(raw.node, text),
                 parent,

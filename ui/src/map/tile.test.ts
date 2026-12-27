@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { countWires, NONE, nameOf, readTiles } from './tile';
+import { countWires, NONE, nameOf, readTiles, signatureOf } from './tile';
 
 // Written by the Rust side, in crates/plat-model/tests/scene.rs.
 const bytes = readFileSync(new URL('../../../fixtures/scene/tiles.bin', import.meta.url));
@@ -21,11 +21,13 @@ test('reads what the engine writes', () => {
   expect([...first.lines]).toEqual([1472, 96, 1601, 96, 1601, 96, 1984, 96, -96, 96, 0, 96]);
   expect([...first.linesBefore]).toEqual([NONE, 0, NONE]);
   expect([nameOf(first, 0), nameOf(first, 1)]).toEqual(['main', 'größe→']);
+  expect([signatureOf(first, 0), signatureOf(first, 1)]).toEqual(['', '(π: number)']);
 
   expect(second).toMatchObject({ id: 8, parent: 7, x: 12.5, y: 30.25, scale: 0.1 });
   expect(second.wires).toHaveLength(0);
   expect(second.lines).toHaveLength(0);
   expect(nameOf(second, 0)).toBe('');
+  expect(signatureOf(second, 0)).toBe(': string');
 });
 
 test('refuses a message that is out of step', () => {

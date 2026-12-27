@@ -41,6 +41,9 @@ fn describe(name: &str) -> String {
             if decl.is_partial { " (partial)" } else { "" }
         )
         .unwrap();
+        if !decl.signature.is_empty() {
+            writeln!(out, "          {}", decl.signature).unwrap();
+        }
     }
     writeln!(out, "\nreferences").unwrap();
     for site in &facts.sites {

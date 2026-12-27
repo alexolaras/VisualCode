@@ -1,6 +1,6 @@
 use plat_layout::quality::crossings;
 use plat_layout::{Ends, GRID, Layout, Line, Pins, Point, Routes, Size, anchored, route, seed};
-use plat_model::{Node, NodeId, NodeKind, Tile, TileBlock, TileLine, TileWire};
+use plat_model::{Name, Node, NodeId, NodeKind, Tile, TileBlock, TileLine, TileWire, TypeFlavor};
 use rayon::prelude::*;
 
 use crate::{Graph, Places, Wires};
@@ -130,6 +130,7 @@ impl Scope {
                 style: BlockStyle::of(node.kind) as u32,
                 id,
                 name: node.name.clone(),
+                signature: signature(graph, id),
             }
         };
         let blocks = graph.children(id).iter().zip(&frames).zip(&layout.positions).map(block);
@@ -162,6 +163,14 @@ impl Scope {
             }
         }
     }
+}
+
+/// What to write on a block besides its name. The contents of an object type are blocks inside it,
+/// so there is no need to say what it consists of.
+fn signature(graph: &Graph, id: NodeId) -> Name {
+    let is_shown =
+        graph.node(id).kind == NodeKind::Type(TypeFlavor::Alias) && !graph.children(id).is_empty();
+    if is_shown { Name::default() } else { graph.node(id).signature.clone() }
 }
 
 /// The wires of a scope: their ends, as positions among its blocks, and what they stand for.

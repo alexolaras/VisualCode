@@ -7,43 +7,76 @@ clean parse: true
 declarations
     7-131 Module               Shop/Core/Orders/
     9-70  Type(Class)          Shop/Core/Orders/Order# (partial)
+          (int id) : Entity(id), IPriced, Shared.IExport<Order>
    15-15  Field                Shop/Core/Orders/Order#_lines.
+          : List<OrderLine>
    16-16  Field                Shop/Core/Orders/Order#Limit.
+          : int
    18-18  Field                Shop/Core/Orders/Order#Changed.
+          : EventHandler?
    20-21  Field                Shop/Core/Orders/Order#State.
+          : OrderState { get; private set; }
    23-23  Field                Shop/Core/Orders/Order#Total.
+          : decimal
    25-29  Field                Shop/Core/Orders/Order#ShipTo.
+          : Address? { get; set }
    31-31  Callable(Method)     Shop/Core/Orders/Order#Order().
+          () : this(0)
    33-33  Callable(Method)     Shop/Core/Orders/Order#`~`().
+          Order()
    36-36  Callable(Method)     Shop/Core/Orders/Order#this().
+          [int index]: OrderLine
    38-54  Callable(Method)     Shop/Core/Orders/Order#PayAsync().
+          <TGateway>(TGateway gateway, Rule rule, params Coupon[] coupons): Task<Result<Receipt>> where TGateway : IGateway, new()
    53-53  Callable(Function)   Shop/Core/Orders/Order#PayAsync().Next().
+          (): int
    57-65  Callable(Method)     Shop/Core/Orders/Order#Reprice().
+          (IReadOnlyDictionary<string, decimal> prices): void
    67-67  Callable(Method)     Shop/Core/Orders/Order#`+`().
+          (Order left, OrderLine right): Order
    69-69  Callable(Method)     Shop/Core/Orders/Order#implicit().
+          operator int(Order order)
    72-76  Type(Class)          Shop/Core/Orders/OrderLine#
+          (string Sku, int Count = 1)
    72-72  Field                Shop/Core/Orders/OrderLine#Sku.
+          : string
    72-72  Field                Shop/Core/Orders/OrderLine#Count.
+          : int
    74-74  Field                Shop/Core/Orders/OrderLine#Price.
+          : decimal { get; set; }
    75-75  Field                Shop/Core/Orders/OrderLine#Total.
+          : decimal
    78-78  Type(Struct)         Shop/Core/Orders/Address#
+          (string City)
    78-78  Field                Shop/Core/Orders/Address#City.
+          : string
    80-84  Type(Enum)           Shop/Core/Orders/OrderState#
+          : byte
    82-82  Field                Shop/Core/Orders/OrderState#Open.
    83-83  Field                Shop/Core/Orders/OrderState#Paid.
    86-89  Type(Interface)      Shop/Core/Orders/IPriced#
+          : IEntity, Shared.IExport
    88-88  Callable(Method)     Shop/Core/Orders/IPriced#Reprice().
+          (IReadOnlyDictionary<string, decimal> prices): void
    91-95  Type(Class)          Shop/Core/Orders/Result#
    94-94  Callable(Method)     Shop/Core/Orders/Result#Ok().
+          <T>(T value): Result<T>
    97-108 Type(Class)          Shop/Core/Orders/`Result<>`#
+          <T> : Result
    99-99  Field                Shop/Core/Orders/`Result<>`#Value.
+          : T { get; init; }
   101-107 Callable(Method)     Shop/Core/Orders/`Result<>`#Describe().
+          (object other): string
   110-110 Type(Alias)          Shop/Core/Orders/`Handler<>`#
+          <in TEvent>(TEvent message): Task
   112-122 Type(Class)          Shop/Core/Orders/OrderExtensions#
   115-115 Callable(Method)     Shop/Core/Orders/OrderExtensions#Dump().
+          (this Order order): void
   120-120 Callable(Method)     Shop/Core/Orders/OrderExtensions#IsPaid().
+          (): bool
   124-131 Type(Class)          Shop/Core/Orders/Order# (partial)
   126-130 Callable(Method)     Shop/Core/Orders/Order#IsLate().
+          (Order other): bool
 
 references
   2:24   Import       Rounding             in (file)

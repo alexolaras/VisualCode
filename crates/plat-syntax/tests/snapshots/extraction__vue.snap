@@ -7,12 +7,15 @@ clean parse: true
 declarations
     2-2   Type(Interface)      Row#
     2-2   Field                Row#id.
+          : number
    11-11  Value                props=
    12-12  Value                emit=
    15-15  Value                filter=
    16-16  Value                visible=
    18-20  Callable(Function)   matches().
+          (row: Row, text: string): boolean
    22-22  Callable(Function)   onSelect().
+          (row: Row)
    27-48  Callable(Function)   template().
 
 references
