@@ -6,7 +6,7 @@ use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
 use plat_engine::Folder;
-use plat_langs::{VueMapper, roslyn_program, typescript_program};
+use plat_langs::{roslyn_program, typescript_program};
 use plat_model::LangId;
 
 use crate::tools::{self, dotnet, dotnet_tool, name_and_version, node_modules, run};
@@ -18,23 +18,24 @@ pub struct Repo {
     commit: &'static str,
     /// Workspace packages that import each other by name. An install would link
     /// them into `node_modules`; we do only that part of it.
-    linked: Option<Linked>,
-    /// The release of Vue it uses, if it has Vue components.
+    packages: Option<Packages>,
+    /// The release of Vue to link, if it has Vue components.
     vue: Option<&'static str>,
 }
 
-struct Linked {
-    scope: &'static str,
-    packages: &'static str,
+struct Packages {
+    folder: &'static str,
+    /// Whether each has its own `tsconfig.json`, and the one at the root does not cover them.
+    separate: bool,
 }
 
-pub static REPOS: [Repo; 5] = [
+pub static REPOS: [Repo; 8] = [
     Repo {
         name: "ripgrep",
         lang: LangId::Rust,
         url: "https://github.com/BurntSushi/ripgrep",
         commit: "4649aa9700619f94cf9c66876e9549d83420e16c",
-        linked: None,
+        packages: None,
         vue: None,
     },
     Repo {
@@ -42,7 +43,25 @@ pub static REPOS: [Repo; 5] = [
         lang: LangId::TypeScript,
         url: "https://github.com/excalidraw/excalidraw",
         commit: "c2afe49b0c37eef1983e65fc6a4a15d873a1fd0c",
-        linked: Some(Linked { scope: "@excalidraw", packages: "packages" }),
+        packages: Some(Packages { folder: "packages", separate: false }),
+        vue: None,
+    },
+    Repo {
+        name: "nest",
+        lang: LangId::TypeScript,
+        url: "https://github.com/nestjs/nest",
+        // Release 12.7.6.
+        commit: "985066a0118ab5c31a3a23161d8e61c8afc5d249",
+        packages: Some(Packages { folder: "packages", separate: false }),
+        vue: None,
+    },
+    Repo {
+        name: "query",
+        lang: LangId::TypeScript,
+        url: "https://github.com/TanStack/query",
+        // The release of 27 December 2026.
+        commit: "9d9909666f9da3b25e944b85fac9c3d2d9255546",
+        packages: Some(Packages { folder: "packages", separate: true }),
         vue: None,
     },
     Repo {
@@ -50,7 +69,16 @@ pub static REPOS: [Repo; 5] = [
         lang: LangId::TypeScript,
         url: "https://github.com/element-plus/element-plus",
         commit: "2d4feb2952e68bc07a2a109fdda0ab3f2ff47b07",
-        linked: Some(Linked { scope: "@element-plus", packages: "packages" }),
+        packages: Some(Packages { folder: "packages", separate: false }),
+        vue: Some("vue@3.5.48"),
+    },
+    Repo {
+        name: "hoppscotch",
+        lang: LangId::TypeScript,
+        url: "https://github.com/hoppscotch/hoppscotch",
+        // Release 2026.11.1.
+        commit: "f690151d3f262c97305f87ddf141c6c39699b21e",
+        packages: Some(Packages { folder: "packages", separate: true }),
         vue: Some("vue@3.5.48"),
     },
     Repo {
@@ -59,7 +87,7 @@ pub static REPOS: [Repo; 5] = [
         url: "https://github.com/jellyfin/jellyfin",
         // Release 10.11.11, which builds with .NET 9.
         commit: "1fbd8739292cce610231be93daf43368733edf63",
-        linked: None,
+        packages: None,
         vue: None,
     },
     Repo {
@@ -68,7 +96,7 @@ pub static REPOS: [Repo; 5] = [
         url: "https://github.com/Kareadita/Kavita",
         // Release 0.9.2.
         commit: "4eac603f61e17a9813dd26f0b5bdd5f519a1bd52",
-        linked: None,
+        packages: None,
         vue: None,
     },
 ];
@@ -87,10 +115,6 @@ impl Repo {
             LangId::Python => bail!("no Python repository yet"),
             LangId::CSharp => Ok(roslyn_program(&tools::servers()?.join("roslyn")).into()),
         }
-    }
-
-    pub fn vue_mapper(&self) -> Result<Option<VueMapper>> {
-        self.vue.map(|_| Ok(VueMapper::new(tools::servers()?.join("node_modules")))).transpose()
     }
 
     /// The SCIP index: where an independent run says each reference leads. `None` for Vue, which
@@ -129,8 +153,12 @@ pub fn select(names: &[&str]) -> Result<Vec<&'static Repo>> {
 pub fn prepare(repo: &Repo) -> Result<()> {
     check_out(repo).with_context(|| format!("cannot check out {}", repo.name))?;
     let modules = repo.path().join("node_modules");
-    if let Some(linked) = &repo.linked {
-        link_packages(&repo.path().join(linked.packages), &modules.join(linked.scope))?;
+    for package in packages(repo)? {
+        let manifest = fs::read(package.join("package.json"))?;
+        let manifest: serde_json::Value = serde_json::from_slice(&manifest)?;
+        if let Some(name) = manifest["name"].as_str() {
+            link_directory(&package, &modules.join(name))?;
+        }
     }
     if let Some(vue) = repo.vue {
         for packages in [&[vue][..], &tools::VUE_TOOLS] {
@@ -192,14 +220,18 @@ fn check_out(repo: &Repo) -> Result<()> {
     run(git().args(["checkout", "--quiet", "--force", "--detach", "FETCH_HEAD"]))
 }
 
-fn link_packages(from: &Path, into: &Path) -> Result<()> {
-    for package in fs::read_dir(from)? {
-        let package = package?;
-        if package.path().join("package.json").exists() {
-            link_directory(&package.path(), &into.join(package.file_name()))?;
+/// The folders of the workspace packages, in the same order on every platform.
+fn packages(repo: &Repo) -> Result<Vec<PathBuf>> {
+    let Some(packages) = &repo.packages else { return Ok(Vec::new()) };
+    let mut found = Vec::new();
+    for entry in fs::read_dir(repo.path().join(packages.folder))? {
+        let folder = entry?.path();
+        if folder.join("package.json").exists() {
+            found.push(folder);
         }
     }
-    Ok(())
+    found.sort();
+    Ok(found)
 }
 
 fn link_directory(target: &Path, link: &Path) -> Result<()> {
@@ -247,6 +279,10 @@ fn index(repo: &Repo) -> Result<()> {
             let mut command = Command::new("node");
             command.arg(node_modules(tools::SCIP_TYPESCRIPT).join(script));
             command.args(["index", "--no-progress-bar", "--cwd"]).arg(repo.path());
+            if repo.packages.as_ref().is_some_and(|packages| packages.separate) {
+                let has_config = |package: &PathBuf| package.join("tsconfig.json").exists();
+                command.args(packages(repo)?.into_iter().filter(has_config));
+            }
             command
         }
         LangId::Python => bail!("scip-python does not start on Windows"),

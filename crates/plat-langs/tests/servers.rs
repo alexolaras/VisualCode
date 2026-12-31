@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use camino::Utf8PathBuf;
-use plat_langs::{VueMapper, is_tsconfig, roslyn_program, typescript_program};
+use plat_langs::{Tour, VueMapper, is_tsconfig, roslyn_program, typescript_program};
 use plat_lsp::{
     Answer, Batch, Change, Joined, Limits, RelPath, Server, ServerSpec, Workspace, join,
 };
@@ -42,7 +42,8 @@ impl Project {
 
         let workspace = Workspace::new(&copy).unwrap();
         let server = Server::start(spec, workspace, Limits::default()).await.unwrap();
-        let (mut files, mut changes, mut projects) = (HashMap::new(), Vec::new(), Vec::new());
+        let (mut files, mut changes) = (HashMap::new(), Vec::new());
+        let (mut projects, mut configs) = (Vec::new(), Vec::new());
         for path in paths {
             let file = path.strip_prefix(&copy).unwrap().to_str().unwrap().replace('\\', "/");
             let text = fs::read_to_string(&path).unwrap();
@@ -50,17 +51,25 @@ impl Project {
                 files.insert(RelPath::new(file), SourceFile::parse(grammar, text));
             } else if file.ends_with(".csproj") {
                 projects.push(RelPath::new(file));
-            } else if is_tsconfig(&file)
-                && let Some(text) = configure(&text)
-            {
-                changes.push(Change::Text { file: RelPath::new(file), language: "jsonc", text });
+            } else if is_tsconfig(&file) {
+                let file = RelPath::new(file);
+                if let Some(text) = configure(&text) {
+                    changes.push(Change::Text { file: file.clone(), language: "jsonc", text });
+                }
+                configs.push(file);
             }
         }
         server.client().sync(changes).await;
         let on_disk: Vec<_> =
             files.iter().map(|(file, source)| (file, source.text.as_str())).collect();
         let projects: Vec<_> = projects.iter().collect();
-        plat_langs::introduce(server.client(), lang, &on_disk, &projects).await.unwrap();
+        let mut tour = Tour::new(server.client(), lang, on_disk, &configs, &projects).await;
+        let mut seen = 0;
+        while let Some(files) = tour.next().await.unwrap() {
+            seen += files.len();
+        }
+        assert_eq!(seen, files.len());
+        drop(tour);
         Project { server, files }
     }
 

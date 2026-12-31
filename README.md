@@ -14,12 +14,15 @@ code itself yet.
 
 | | Measured | Goal |
 |---|---|---|
-| Calls that lead where another tool says: TypeScript, in excalidraw | 100% of 32,118 | 99.9% |
+| Calls that lead where another tool says: TypeScript, in excalidraw | 99.99% of 32,118 | 99.9% |
+| the same in NestJS | 100% of 6,575 | 99.9% |
+| the same in TanStack Query | 99.92% of 20,956 | 99.9% |
 | the same for Vue, in element-plus | 99.99% of 7,500 | 99.9% |
+| the same for Vue, in hoppscotch | 100% of 10,735 | 99.9% |
 | the same for C#, in Jellyfin | 99.99% of 13,486 | 99.9% |
 | the same for C#, in Kavita | 100% of 33,287 | 99.9% |
 | the same for Rust, in ripgrep | 100% of 9,258 | 100% |
-| Values that are read, in the same places without Rust, worst of four | 99.97% of 58,040 | 99.9% |
+| Values that are read, in the same places without Rust, worst of seven | 99.94% of 9,882 | 99.9% |
 | Opening excalidraw, 278,000 lines: until its 10,919 blocks appear | 0.7 s | 2 s |
 | until its wires appear | 16 s | 45 s |
 | Opening it again: until all of that appears | 0.9 s | 1 s |
@@ -141,7 +144,7 @@ npm run app                                 # opens the window, and reloads it w
 |---|---|
 | `cargo test` | Tests everything except the window |
 | `cargo xtask servers` | Installs the language servers, or brings them up to date |
-| `cargo xtask corpus` | Downloads five real repositories and the tools to check against, into `.corpus/` (4.3 GB). With a name such as `excalidraw`, only that one |
+| `cargo xtask corpus` | Downloads eight real repositories and the tools to check against, into `.corpus/` (4.5 GB). With a name such as `excalidraw`, only that one |
 | `cargo xtask accuracy` | Compares our wires in those repositories with what other tools say |
 | `cargo test -p plat-langs -p plat-engine -- --ignored` | Tests with the real language servers |
 | `cargo xtask frames` | Opens excalidraw in the window twice, for a minute in all, and measures how fast that is and how evenly it draws. The window stays in front of all others |

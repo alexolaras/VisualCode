@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::future::join_all;
 use futures_util::{StreamExt as _, stream};
-use plat_langs::{VueMapper, may_lead_inside};
+use plat_langs::{Tour, VueMapper, may_lead_inside};
 use plat_lsp::{
     Answer, Batch, Change, Failure, Joined, Limits, Location, Place, RelPath, Server, ServerSpec,
     StartError, join,
@@ -13,6 +13,7 @@ use plat_syntax::{Site, SourceFile};
 
 use crate::Folder;
 use crate::heritage::{Heritage, type_around};
+use crate::overrides::overrides;
 
 /// Files to look up at the same time. The client limits the requests they add up to.
 const FILES_AT_ONCE: usize = 32;
@@ -91,6 +92,11 @@ pub async fn resolve(
             Err(error) => answers.failures.push((server.lang, error)),
         }
     }
+    for ((file, site), answer) in overrides(&answers, &folder.sources) {
+        if let Some(answers) = answers.by_file.get_mut(&file) {
+            answers[site] = Some(answer);
+        }
+    }
     answers
 }
 
@@ -100,7 +106,11 @@ type OfOne = (BTreeMap<RelPath, Vec<Option<Answer>>>, Vec<String>);
 /// facts of each file.
 type Bases<'a> = Vec<(&'a RelPath, Vec<usize>)>;
 
+/// Which of them to ask a server about. None for TypeScript, see [`overrides`].
 fn bases(folder: &Folder, lang: LangId) -> Bases<'_> {
+    if lang == LangId::TypeScript {
+        return vec![];
+    }
     let sources = || folder.sources.iter().filter(|(_, source)| source.grammar.lang() == lang);
     let overridable = Heritage::new(sources().map(|(_, source)| source)).overridable();
     let in_file = |(file, source): (_, &SourceFile)| {
@@ -146,17 +156,14 @@ async fn ask(
         let configs: Vec<Change> = folder.configs.iter().filter_map(configure).collect();
         client.sync(configs).await;
     }
-    let sources = folder.sources.iter().filter(|(_, source)| source.grammar.lang() == *lang);
-    let sources: BTreeMap<&RelPath, &SourceFile> = sources.collect();
-    let texts: Vec<_> =
-        sources.iter().map(|(file, source)| (*file, source.text.as_str())).collect();
+    let sources = || folder.sources.iter().filter(|(_, source)| source.grammar.lang() == *lang);
+    let texts = sources().map(|(file, source)| (file, source.text.as_str())).collect();
     let projects: Vec<&RelPath> = folder.projects.keys().collect();
-    plat_langs::introduce(client, *lang, &texts, &projects).await?;
-    client.ready().await?;
-    progress(Progress::Ready(*lang));
+    let mut tour = Tour::new(client, *lang, texts, folder.configs.keys(), &projects).await;
 
-    let names = names(sources.values().copied());
-    let question = |(file, source): (&RelPath, &SourceFile)| {
+    let names = names(sources().map(|(_, source)| source));
+    let question = |file: &RelPath| {
+        let source = &folder.sources[file];
         let is_asked = |site: &Site| match (site.kind, site.owner) {
             // The server knows what type the object has to be. For the members of a type, it only
             // knows the other direction, see below.
@@ -171,18 +178,25 @@ async fn ask(
         let positions = asked.iter().flatten().copied().collect();
         (Batch { file: file.clone(), content: source.content, positions }, asked)
     };
-    let questions: Vec<_> = sources.into_iter().map(question).collect();
-    let mut answers = stream::iter(questions)
-        .map(async |(batch, asked)| (client.definitions(&batch).await, batch.file, asked))
-        .buffer_unordered(FILES_AT_ONCE);
     let mut by_file: BTreeMap<RelPath, Vec<Option<Answer>>> = BTreeMap::new();
-    while let Some((answers, file, asked)) = answers.next().await {
-        let mut answers = answers.expect("nobody changes a file while this runs").into_iter();
-        advance(asked.len());
-        by_file
-            .insert(file, asked.iter().map(|asked| asked.and_then(|_| answers.next())).collect());
+    let mut is_ready = false;
+    while let Some(files) = tour.next().await? {
+        if !is_ready {
+            client.ready().await?;
+            progress(Progress::Ready(*lang));
+            is_ready = true;
+        }
+        let questions: Vec<_> = files.into_iter().map(question).collect();
+        let mut answers = stream::iter(questions)
+            .map(async |(batch, asked)| (client.definitions(&batch).await, batch.file, asked))
+            .buffer_unordered(FILES_AT_ONCE);
+        while let Some((answers, file, asked)) = answers.next().await {
+            let mut answers = answers.expect("nobody changes a file while this runs").into_iter();
+            advance(asked.len());
+            let answers = asked.iter().map(|asked| asked.and_then(|_| answers.next())).collect();
+            by_file.insert(file, answers);
+        }
     }
-    drop(answers);
 
     let question = |(file, sites): (&RelPath, Vec<usize>)| {
         let source = &folder.sources[file];
@@ -734,5 +748,71 @@ mod tests {
         assert_eq!(code.wired(("main.ts", "{ |path")), [""; 0]);
         code.answer(("main.ts", ").|path"), ("box.ts", "{ |path"));
         assert_eq!(code.wired(("main.ts", ").|path")), ["box.ts open()."]);
+    }
+
+    /// What the members of all classes take the place of, as `file:line -> file:line`.
+    fn overridden(code: &Code) -> Vec<String> {
+        let mut found = Vec::new();
+        for ((file, site), answer) in overrides(&code.answers, &code.sources) {
+            let SourceFile { facts, lines, .. } = &code.sources[&file];
+            let line = lines.utf8(facts.sites[site].span.start).line + 1;
+            let Answer::Found(bases) = answer else { panic!("{answer:?}") };
+            for Location { place, start, .. } in bases {
+                let Place::Inside(base) = place else { panic!("{place:?}") };
+                found.push(format!("{file}:{line} -> {base}:{}", start.line + 1));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn a_member_takes_the_place_of_those_in_the_types_that_its_class_names() {
+        let types = "export interface Store {
+            load(): void
+            size: number }
+            export interface Big extends Store {
+            load(): void
+            flush(): void }
+            export class Base { constructor() {}
+            stop() {}
+            static make() {}
+            private #lock() {}
+            flush() {} }";
+        let classes = "import { Base, Big } from './types'
+            class Disk extends Base implements Big { constructor() { super() }
+            load(fast: boolean): void
+            load() {}
+            size = 1
+            make() {}
+            #lock() {} }
+            class Deep extends Disk { public static override make() {}
+            stop() {} }
+            class Loner { load() {} }";
+        let mut code = Code::new(&[("types.ts", types), ("disk.ts", classes)]);
+        code.answer(("types.ts", "extends |Store"), ("types.ts", "interface |Store"));
+        code.answer(("disk.ts", "extends |Base"), ("types.ts", "class |Base"));
+        code.answer(("disk.ts", "implements |Big"), ("types.ts", "interface |Big"));
+        code.answer(("disk.ts", "extends |Disk"), ("disk.ts", "class |Disk"));
+        let expected = [
+            "disk.ts:3 -> types.ts:2",
+            "disk.ts:3 -> types.ts:5",
+            "disk.ts:4 -> types.ts:2",
+            "disk.ts:4 -> types.ts:5",
+            "disk.ts:5 -> types.ts:3",
+            "disk.ts:8 -> types.ts:9",
+            "disk.ts:9 -> types.ts:8",
+            // Only `Disk` brings these two together.
+            "types.ts:11 -> types.ts:6",
+        ];
+        assert_eq!(overridden(&code), expected);
+    }
+
+    #[test]
+    fn a_circle_of_classes_has_an_end() {
+        let code = "class A extends B { run() {} }\nclass B extends A { run() {} }";
+        let mut code = Code::new(&[("a.ts", code)]);
+        code.answer(("a.ts", "extends |B"), ("a.ts", "class |B"));
+        code.answer(("a.ts", "extends |A"), ("a.ts", "class |A"));
+        assert_eq!(overridden(&code), ["a.ts:1 -> a.ts:2", "a.ts:2 -> a.ts:1"]);
     }
 }

@@ -28,3 +28,4 @@ To change one, add a new page that replaces it. Do not rewrite the old one.
 | [0021](0021-blocks-show-their-code.md) | Blocks show their code when one gets close |
 | [0022](0022-code-opens-in-the-users-editor.md) | Code opens in the user's own editor |
 | [0023](0023-the-map-says-when-wires-are-missing.md) | The map says when wires are missing, and why |
+| [0024](0024-typescript-projects-one-after-the-other.md) | TypeScript's server goes through one project after the other |

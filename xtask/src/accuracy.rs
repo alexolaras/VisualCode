@@ -6,12 +6,14 @@ use std::time::Instant;
 
 use anyhow::{Context as _, Result, ensure};
 use plat_engine::{Folder, Graph, LanguageServer, Links, Places, Progress};
+use plat_langs::VueMapper;
 use plat_lsp::{Answer, Joined, Location, Place, RelPath, join};
 use plat_model::{LangId, RefKind, Span, TileWire};
-use plat_syntax::SourceFile;
+use plat_syntax::{Grammar, SourceFile};
 
 use crate::answer_key::AnswerKey;
 use crate::corpus::{self, Repo};
+use crate::tools;
 
 /// Share of calls, and of reads, that must lead to the same declaration as in the answer key.
 fn bar(lang: LangId) -> f64 {
@@ -63,10 +65,14 @@ async fn check(repo: &Repo) -> Result<bool> {
     let key = AnswerKey::of(repo, files)?;
 
     let started = Instant::now();
+    // As in the window.
+    let has_components = files.values().any(|source| source.grammar == Grammar::Vue);
+    let packages = tools::servers()?.join("node_modules");
+    let mapper = has_components.then(|| VueMapper::new(packages));
     let server = LanguageServer {
         lang: repo.lang,
         spec: plat_langs::server(repo.lang, repo.server()?),
-        mapper: repo.vue_mapper()?,
+        mapper,
     };
     let ready = Mutex::new(None);
     let progress = |progress| {
@@ -150,7 +156,7 @@ async fn check(repo: &Repo) -> Result<bool> {
             tally.in_key += 1;
             let actual = answers.targets(file, index, files);
             let agrees =
-                |target| expected.iter().any(|known| same(target, known, repo.lang, files));
+                |target| expected.iter().any(|known| same(target, known, site.kind, files));
             if actual.iter().any(agrees) {
                 tally.agree += 1;
                 continue;
@@ -233,19 +239,28 @@ fn is_around(target: &Joined, file: &RelPath, owner: Option<u32>, source: &Sourc
 }
 
 /// Whether two targets are the same thing, given what is known about the answer key.
-fn same(ours: &Joined, key: &Joined, lang: LangId, files: &HashMap<RelPath, SourceFile>) -> bool {
+fn same(ours: &Joined, key: &Joined, kind: RefKind, files: &HashMap<RelPath, SourceFile>) -> bool {
     if ours == key {
         return true;
     }
     let (Joined::Decl(file, ours), Joined::Decl(key_file, key)) = (ours, key) else { return false };
-    if lang != LangId::CSharp || file != key_file {
+    if file != key_file {
         return false;
     }
-    // For `new Order()`, scip-dotnet names the type and the server its constructor. And for calls
-    // to generic and extension methods, scip-dotnet always names the first of the overloads.
-    let decls = &files[file].facts.decls;
-    let (decl, known) = (&decls[*ours as usize], &decls[*key as usize]);
-    decl.name == known.name && (decl.parent == Some(*key) || decl.parent == known.parent)
+    let source = &files[file];
+    let (decl, known) = (&source.facts.decls[*ours as usize], &source.facts.decls[*key as usize]);
+    match source.grammar.lang() {
+        // For `new Order()`, scip-dotnet names the type and the server its constructor. And for calls
+        // to generic and extension methods, scip-dotnet always names the first of the overloads.
+        LangId::CSharp => {
+            decl.name == known.name && (decl.parent == Some(*key) || decl.parent == known.parent)
+        }
+        // In `new Logger(Order.name)`, scip-typescript takes `Order` for a call of its constructor.
+        LangId::TypeScript => {
+            kind == RefKind::Read && known.name == "constructor" && known.parent == Some(*ours)
+        }
+        LangId::Rust | LangId::Python => false,
+    }
 }
 
 fn describe(target: &Joined, files: &HashMap<RelPath, SourceFile>) -> String {

@@ -4,6 +4,7 @@
 //! in a workspace the user has not trusted.
 
 mod csharp;
+mod tour;
 mod vue;
 
 use std::collections::HashSet;
@@ -11,14 +12,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use futures_util::future::try_join_all;
-use plat_lsp::{Change, Client, Failure, Readiness, RelPath, ServerSpec, Settings};
+use plat_lsp::{Readiness, ServerSpec, Settings};
 use plat_model::{LangId, NodeKind, RefKind};
 use plat_syntax::Decl;
-use serde::Deserialize;
 use serde_json::json;
 
 pub use csharp::{BUILD_FILES, is_build_file, roslyn_program};
+pub use tour::Tour;
 pub use vue::{VueMapper, is_tsconfig};
 
 /// How to run the server for a language, given its executable.
@@ -82,36 +82,6 @@ pub fn environment(lang: LangId, program: &Path) -> Vec<String> {
     }
 }
 
-/// Shows a server the files of its workspace, as they are on disk. For C#, also the project files
-/// that say how they belong together.
-///
-/// Later versions of a file are up to the caller, as [`Change::Text`].
-pub async fn introduce(
-    client: &Client,
-    lang: LangId,
-    files: &[(&RelPath, &str)],
-    projects: &[&RelPath],
-) -> Result<(), Failure> {
-    let on_disk = |&(file, text): &(&RelPath, &str)| match lang {
-        // It answers only about files it was sent.
-        LangId::Python => as_text(file, text),
-        _ => Change::Disk { file: file.clone(), text: text.to_owned() },
-    };
-    let changes: Vec<Change> = files.iter().map(on_disk).collect();
-    client.sync(changes).await;
-    if lang == LangId::CSharp {
-        csharp::open_projects(client, projects);
-    }
-    if lang == LangId::TypeScript {
-        let configured = files.iter().map(|(file, _)| has_config(client, file));
-        let configured = try_join_all(configured.collect::<Vec<_>>()).await?;
-        let strays = files.iter().zip(configured).filter(|(_, configured)| !configured);
-        let strays: Vec<Change> = strays.map(|((file, text), _)| as_text(file, text)).collect();
-        client.sync(strays).await;
-    }
-    Ok(())
-}
-
 /// Whether something in the workspace can be meant by `token`, given all names in it.
 ///
 /// Servers can be slow to look up what is in a library. Where a name says enough, this saves the
@@ -145,26 +115,6 @@ pub fn explain(lang: LangId, problems: &[String]) -> Vec<String> {
             problems.iter().map(sentence).collect()
         }
     }
-}
-
-fn as_text(file: &RelPath, text: &str) -> Change {
-    Change::Text { file: file.clone(), language: language_id(file.as_str()), text: text.to_owned() }
-}
-
-/// Whether a `tsconfig.json` covers the file.
-///
-/// The server reads such files by itself, and then answers two to four times faster than if we
-/// send them. But it has to be sent all others: asked about one that it only knows from disk, it
-/// makes up a project for that one file, which takes long and misses targets in other files.
-async fn has_config(client: &Client, file: &RelPath) -> Result<bool, Failure> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct ProjectInfo {
-        config_file_path: String,
-    }
-    let document = json!({ "textDocument": { "uri": client.workspace().uri(file) } });
-    let info: ProjectInfo = client.ask("custom/projectInfo", document).await?;
-    Ok(!info.config_file_path.is_empty())
 }
 
 /// Whether two declarations with the same path are one thing.

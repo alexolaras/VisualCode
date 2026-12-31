@@ -85,7 +85,9 @@ impl<'a> Heritage<'a> {
 /// The type that a member belongs to.
 pub(crate) fn type_around<'a>(facts: &'a FileFacts, decl: &Decl) -> Option<&'a Decl> {
     let around = &facts.decls[decl.parent? as usize];
-    let is_member = matches!(decl.kind, NodeKind::Callable(_) | NodeKind::Field);
+    // A function in a decorator, as in `@Module({ create() {} }) class App {}`, is no member.
+    let is_member = matches!(decl.kind, NodeKind::Callable(_) | NodeKind::Field)
+        && decl.name_span.start > around.name_span.start;
     (is_member && matches!(around.kind, NodeKind::Type(_))).then_some(around)
 }
 

@@ -78,7 +78,9 @@ impl AnswerKey {
         let mut targets: HashMap<_, HashMap<_, _>> = HashMap::new();
         for (file, start, symbol) in references {
             if let Some(definitions) = definitions.get(&symbol) {
-                targets.entry(file).or_default().insert(start, definitions.clone());
+                // One name has several targets where a value can be of several types.
+                let known: &mut Vec<_> = targets.entry(file).or_default().entry(start).or_default();
+                known.extend_from_slice(definitions);
             }
         }
         // The name of a member leads to what it implements or overrides.

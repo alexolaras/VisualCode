@@ -1,6 +1,7 @@
 # 16. What implements what
 
-Accepted, December 2026. Adds to [0015](0015-what-counts-as-a-reference.md).
+Accepted, December 2026. Adds to [0015](0015-what-counts-as-a-reference.md). Changed in the same month: for TypeScript,
+we no longer ask what implements a member.
 
 ## Why this needs deciding
 
@@ -31,25 +32,33 @@ again.
 
 | What | How |
 |---|---|
-| Members of classes | The server only knows the other direction. So we ask it what implements each member of a base type, and turn the answers around |
+| Members of classes in TypeScript | The server says where `extends` and `implements` lead. In exactly those types and the ones above them, we look for a member with the same name |
+| Members of classes in C# | The server only knows the other direction. So we ask it what implements each member of a base type, and turn the answers around |
 | Functions in objects | We ask for the definition of their name, as for any other reference. TypeScript leads to the property of the type that the object has to have |
 
-The first question is an expensive one: for `value` in one interface, TypeScript's server took 18 seconds. So we only ask
-about members of types that a class is made from, directly or not, and only if that class or one of its other base types
-has a member with the same name. We go by names for that. A name too many costs a question, but never makes a wire.
+The question for C# is an expensive one. So we only ask about members of types that a class is made from, directly or
+not, and only if that class or one of its other base types has a member with the same name. We go by names for that. A
+name too many costs a question, but never makes a wire.
 
 | | Excalidraw | Jellyfin |
 |---|---|---|
 | Until all references are resolved | 15 s, as before | 94 s to 100 s, as before |
-| Links that another tool knows, and we too | 191 of 195 | 1,578 of 1,585 |
+| Links that another tool knows, and we too | 194 of 195 | 1,578 of 1,585 |
 | Functions and methods without anyone in the first three lists | 808, now 449 | 3,305, now 1,998 |
+
+We asked TypeScript's server the same question at first. It says nothing about classes that are neither abstract nor an
+interface, and it searches every loaded project again for each member: 43 s in nest. In five repositories, it knew 6
+links that we now miss, and we know several hundred that it left out. The other tool knows 2,936 in TanStack Query, and
+we have all of them. In nest, we have 684 of 722. The rest are interfaces that repeat a member of another one, and
+`static` methods that it takes for those of an interface.
 
 The other tools leave out functions in objects and C# properties, so most of our links cannot be checked that way. We
 looked at 28 of those, and all were right.
 
 ## Consequences
 
-- `static` members of TypeScript classes that override another one have no link. The server does not report them.
+- A TypeScript class has no link if it gets its base type in a roundabout way, such as
+  `type Reader = Deserializer<Request>` or a function that returns a class.
 - An `abstract` member of a C# class that stands in for one of an interface has no link either. What overrides it leads to
   both.
 - A TypeScript class that has everything an interface asks for, but does not say `implements`, has no link.
@@ -58,6 +67,7 @@ looked at 28 of those, and all were right.
 
 ## Not chosen
 
-- **Matching members by name ourselves:** no questions at all, but overloads and generic types would make wrong wires.
+- **Matching members by name in C# too:** no questions at all, but overloads and generic types would make wrong wires.
+  In TypeScript, all overloads of a method are one block.
 - **Adding the users of the interface to "Used by":** shorter, but then the list would claim something that nobody can
   know from the code.

@@ -306,10 +306,12 @@ impl Client {
                     let uri = self.shared.workspace.uri(&file);
                     let content = H128::of_source(text.as_bytes());
                     let before = documents.insert(file, Document { content, open: None });
-                    if let Some(version) = before.and_then(|document| document.open) {
+                    if let Some(Document { content: before, open: Some(version) }) = before {
                         // After closing, rust-analyzer goes on with the text it had until it has
                         // read the file again. So that text must be the right one already.
-                        self.shared.change(&uri, version + 1, &text);
+                        if before != content {
+                            self.shared.change(&uri, version + 1, &text);
+                        }
                         self.shared.notify(
                             "textDocument/didClose",
                             json!({ "textDocument": { "uri": uri } }),
@@ -319,10 +321,12 @@ impl Client {
                 Change::Text { file, language, text } => {
                     let uri = self.shared.workspace.uri(&file);
                     let content = H128::of_source(text.as_bytes());
-                    let version = documents
-                        .get(&file)
-                        .and_then(|document| document.open)
-                        .map_or(1, |v| v + 1);
+                    let known = documents.get(&file);
+                    let before = known.and_then(|known| Some((known.open?, known.content)));
+                    if before.is_some_and(|(_, before)| before == content) {
+                        continue;
+                    }
+                    let version = before.map_or(1, |(version, _)| version + 1);
                     documents.insert(file, Document { content, open: Some(version) });
                     if version == 1 {
                         let document = json!({ "uri": uri, "languageId": language, "version": version, "text": text });

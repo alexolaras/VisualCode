@@ -52,6 +52,8 @@ struct Seen {
     refused: usize,
     cancelled: usize,
     questions_answered: usize,
+    /// What it was told about documents.
+    told: Vec<String>,
     broken_rules: Vec<String>,
 }
 
@@ -111,6 +113,8 @@ async fn fake_server(stream: DuplexStream, script: Script) -> Seen {
                         if !running.is_empty() {
                             seen.broken_rules.push(format!("{} during {} queries", message["method"], running.len()));
                         }
+                        let method = message["method"].as_str().unwrap();
+                        seen.told.push(method.trim_start_matches("textDocument/did").to_owned());
                         let params = &message["params"];
                         let changed = params["contentChanges"][0]["text"].as_str();
                         // Like rust-analyzer, it goes on with the last text for a while after closing.
@@ -441,6 +445,20 @@ async fn refuses_positions_from_an_unknown_version() {
         "right from the start"
     );
     assert!(client.definitions(&batch(&file, "5")).await.is_err(), "closed, and different on disk");
+}
+
+#[tokio::test]
+async fn says_nothing_about_a_text_that_is_known() {
+    let (client, server) = connect(Script::default(), Limits::default()).await;
+    let file = RelPath::new("a.rs");
+    let on_disk = |text: &str| Change::Disk { file: file.clone(), text: text.into() };
+    // TypeScript's server would go through the whole project again.
+    client.sync([on_disk("5"), text(&file, "5"), text(&file, "5"), on_disk("5")]).await;
+    client.sync([text(&file, "6"), text(&file, "7"), on_disk("5"), on_disk("5")]).await;
+    assert_eq!(client.definitions(&batch(&file, "5")).await.unwrap(), [truth("5")]);
+    drop(client);
+    let expected = ["Open", "Close", "Open", "Change", "Change", "Close"];
+    assert_eq!(finish(server).await.told, expected);
 }
 
 #[tokio::test]

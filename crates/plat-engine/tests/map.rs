@@ -394,6 +394,85 @@ async fn does_not_warn_about_imports_that_are_fine() {
     assert_eq!(health(&folder, &answers).missing, [""; 0]);
 }
 
+/// What the blocks without others in them use, as `block -> other`.
+async fn uses(folder: Folder) -> Vec<String> {
+    let map = Map::new(folder, vec![server(LangId::TypeScript)], &Saved::default());
+    let map = map.with_answers(&map.search(&[LangId::TypeScript], |_| {}).await);
+    let graph = map.graph();
+    let key = |id: NodeId| {
+        let key = graph.node(id).key.to_string().replace('`', "");
+        key.rsplit_once(':').unwrap().1.to_owned()
+    };
+    let blocks = graph.ids().filter(|&id| graph.children(id).is_empty());
+    let uses = blocks
+        .flat_map(|id| map.relations(id).uses.into_iter().map(move |other| (id, other.other)));
+    let mut uses: Vec<String> =
+        uses.map(|(from, to)| format!("{} -> {}", key(from), key(to))).collect();
+    uses.sort_unstable();
+    uses
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn each_file_goes_by_the_rules_of_its_own_project() {
+    let alias = r#"{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler",
+                     "paths": { "~/*": ["./src/*"] } }, "include": ["src"] }"#;
+    let store = "export interface Store { load(): void }";
+    // More than stay loaded, each with an `~` of its own. The one at the top contains them all.
+    let mut files = vec![
+        ("jsconfig.json".to_owned(), r#"{ "exclude": ["loose"] }"#),
+        ("start.js".to_owned(), "import './p0/src/main';"),
+        // Nothing covers these.
+        ("loose/run.ts".to_owned(), "import { part } from './part';\npart();"),
+        ("loose/part.ts".to_owned(), "export function part() {}"),
+        ("core/tsconfig.json".to_owned(), alias),
+        ("core/src/store.ts".to_owned(), store),
+    ];
+    for n in 0..40 {
+        let main = "import { Store } from '../../core/src/store';\nimport { size } from '~/size';\n\
+                    export class Disk implements Store { load() { size(); } }";
+        files.push((format!("p{n}/tsconfig.json"), alias));
+        files.push((format!("p{n}/src/main.ts"), main));
+        files.push((format!("p{n}/src/size.ts"), "export function size() {}"));
+        // Only the project at the top covers this one.
+        files.push((format!("p{n}/build.js"), "import { size } from './src/size';\nsize();"));
+    }
+    let files: Vec<(&str, &str)> = files.iter().map(|(file, text)| (&**file, *text)).collect();
+    let found = uses(read(&write("many-projects", &files))).await;
+    let alone = ["start.js/ -> p0/src/main.ts/", "loose/run.ts/ -> loose/part.ts/part()."];
+    let mut expected = alone.map(str::to_owned).to_vec();
+    for n in 0..40 {
+        let load = format!("p{n}/src/main.ts/Disk#load().");
+        expected.push(format!("p{n}/build.js/ -> p{n}/src/size.ts/size()."));
+        expected.push(format!("{load} -> core/src/store.ts/Store#load()."));
+        expected.push(format!("{load} -> p{n}/src/size.ts/size()."));
+    }
+    expected.sort_unstable();
+    assert_eq!(found, expected);
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn a_file_that_the_server_refuses_does_not_cost_the_others() {
+    let main = "import { type Options, size } from './size';\nimport App from './App.vue';\n\
+                const Module = (options: Options) => (target: unknown) => {};\n\
+                @Module({ create: () => size() }) export class Main {}";
+    let files = [
+        ("tsconfig.json", STRICT),
+        // Nobody brings along what it takes to read this one.
+        ("App.vue", "<script>\nexport default {}\n</script>"),
+        ("main.ts", main),
+        ("size.ts", "export function size() {}\nexport interface Options { create(): void }"),
+    ];
+    let expected = [
+        "main.ts/Main#create(). -> size.ts/Options#create().",
+        "main.ts/Main#create(). -> size.ts/size().",
+        "main.ts/Module(). -> size.ts/Options#",
+    ];
+    let found = uses(read(&write("refused", &files))).await;
+    assert_eq!(found, expected);
+}
+
 #[tokio::test]
 #[ignore = "needs `cargo xtask servers`"]
 async fn a_package_that_one_place_finds_is_not_lost() {

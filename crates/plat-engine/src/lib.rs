@@ -25,6 +25,7 @@ mod heritage;
 mod imports;
 mod links;
 mod map;
+mod overrides;
 mod packages;
 mod places;
 mod references;
