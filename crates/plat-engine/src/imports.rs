@@ -75,6 +75,7 @@ struct Manifest {
     optional_dependencies: BTreeMap<String, IgnoredAny>,
     package_manager: Option<String>,
     workspaces: Option<IgnoredAny>,
+    r#type: Option<String>,
 }
 
 impl Manifest {
@@ -193,17 +194,17 @@ fn in_order(mut gaps: Vec<Gap>) -> Vec<Gap> {
 }
 
 /// One name that a file imports from somewhere else than another file next to it.
-struct Import<'a> {
-    file: &'a RelPath,
+pub(crate) struct Import<'a> {
+    pub(crate) file: &'a RelPath,
     /// Its position in the facts of the file.
     site: usize,
     /// What it is from.
-    module: &'a str,
+    pub(crate) module: &'a str,
     /// There is no name, as in `import 'polyfill'`.
     is_whole: bool,
 }
 
-fn imports(folder: &Folder) -> impl Iterator<Item = Import<'_>> {
+pub(crate) fn imports(folder: &Folder) -> impl Iterator<Item = Import<'_>> {
     let sources = folder.sources.iter();
     let sources = sources.filter(|(_, source)| source.grammar.lang() == LangId::TypeScript);
     sources.flat_map(|(file, source)| {
@@ -236,7 +237,7 @@ fn is_code_elsewhere(module: &str) -> bool {
 
 /// The package in `react`, `react/jsx-runtime` or `@shop/core/cart`. `None` for names that no
 /// package can have, such as `@/cart` and `#cart`.
-fn package_of(module: &str) -> Option<&str> {
+pub(crate) fn package_of(module: &str) -> Option<&str> {
     let mut slashes = module.match_indices('/').map(|(at, _)| at);
     let end = if module.starts_with('@') {
         slashes.next().filter(|&slash| slash > 1)?;
@@ -254,7 +255,7 @@ fn package_of(module: &str) -> Option<&str> {
 }
 
 /// The `package.json` files in a folder.
-struct Manifests<'a> {
+pub(crate) struct Manifests<'a> {
     root: &'a Utf8Path,
     /// By the folder they are in, which is empty or ends in `/`.
     by_folder: HashMap<&'a str, Manifest>,
@@ -262,7 +263,7 @@ struct Manifests<'a> {
 }
 
 impl<'a> Manifests<'a> {
-    fn new(folder: &'a Folder) -> Manifests<'a> {
+    pub(crate) fn new(folder: &'a Folder) -> Manifests<'a> {
         let parse = |(file, text): (&'a RelPath, &'a String)| {
             // Templates are often not valid.
             let manifest: Manifest = serde_json::from_str(text).ok()?;
@@ -274,6 +275,23 @@ impl<'a> Manifests<'a> {
         Manifests { root: folder.workspace.root(), by_folder, names }
     }
 
+    /// The folder with a `package.json`, given by its path, which is empty or ends in `/`.
+    pub(crate) fn home(&self, folder: &str) -> Option<&'a str> {
+        self.by_folder.get_key_value(folder).map(|(&home, _)| home)
+    }
+
+    /// The closest folder around a file that has a `package.json`, or else the workspace.
+    pub(crate) fn closest(&self, file: &str) -> &'a str {
+        around(file).find_map(|folder| self.home(folder)).unwrap_or_default()
+    }
+
+    /// Whether the code in a package is made of modules, and not for `require`.
+    pub(crate) fn is_module(&self, home: &str) -> bool {
+        self.by_folder
+            .get(home)
+            .is_some_and(|manifest| manifest.r#type.as_deref() == Some("module"))
+    }
+
     /// Those in the folders around a file, the closest one first.
     fn around(&self, file: &'a RelPath) -> impl Iterator<Item = (&'a str, &Manifest)> + Clone {
         let folders = around(file.as_str());
@@ -281,7 +299,7 @@ impl<'a> Manifests<'a> {
     }
 
     /// Whether the code of a package is in the folder, but not around this file.
-    fn is_ours(&self, package: &str, file: &'a RelPath) -> bool {
+    pub(crate) fn is_ours(&self, package: &str, file: &'a RelPath) -> bool {
         let is_it = |manifest: &Manifest| manifest.name.as_deref() == Some(package);
         self.names.contains(package) && !self.around(file).any(|(_, manifest)| is_it(manifest))
     }
@@ -333,7 +351,7 @@ impl<'a> Manifests<'a> {
 }
 
 /// The folders around a file, or a folder and those around it. The closest one first.
-fn around(path: &str) -> impl Iterator<Item = &str> + Clone {
+pub(crate) fn around(path: &str) -> impl Iterator<Item = &str> + Clone {
     let ends = path.rmatch_indices('/').map(|(slash, _)| &path[..=slash]);
     ends.chain([""])
 }

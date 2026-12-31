@@ -8,7 +8,7 @@ use plat_model::LangId;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{csharp, language_id};
+use crate::{TSCONFIGS, csharp, language_id};
 
 /// Files that TypeScript's server has open at the same time to be asked about. Each time one is
 /// opened, it goes through all that are.
@@ -70,6 +70,13 @@ impl<'a> Tour<'a> {
             (VecDeque::from([files]), vec![])
         };
         Tour { client, lang, portions, open: vec![], anchors: vec![], strays }
+    }
+
+    /// The files that come next, if they are those that no `tsconfig.json` covers. The server still
+    /// takes changes to `package.json` files into account for them.
+    pub fn strays(&self) -> impl Iterator<Item = &'a RelPath> {
+        let strays = self.strays.iter().filter(|_| self.portions.is_empty());
+        strays.map(|(file, _)| *file)
     }
 
     /// The next files, which the server can be asked about until the next call. `None` after the
@@ -135,7 +142,7 @@ fn by_project<'a>(
     let split = |file: &'a str| file.rsplit_once('/').unwrap_or(("", file));
     let configs = configs.into_iter().map(|config| split(config.as_str()));
     let folders: HashSet<&str> =
-        configs.filter(|(_, name)| NAMES.contains(name)).map(|(folder, _)| folder).collect();
+        configs.filter(|(_, name)| TSCONFIGS.contains(name)).map(|(folder, _)| folder).collect();
     let closest = |file: &'a RelPath| {
         let mut above = iter::successors(Some(split(file.as_str()).0), |folder| {
             (!folder.is_empty()).then(|| split(folder).0)
@@ -149,11 +156,8 @@ fn by_project<'a>(
     (files(covered), files(strays))
 }
 
-/// What the server looks for in the folders above a file.
-const NAMES: [&str; 2] = ["tsconfig.json", "jsconfig.json"];
-
 fn has_config(folder: &Utf8Path) -> bool {
-    NAMES.iter().any(|name| folder.join(name).exists())
+    TSCONFIGS.iter().any(|name| folder.join(name).exists())
 }
 
 /// The `tsconfig.json` that covers an open file.

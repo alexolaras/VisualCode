@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::future::join_all;
 use futures_util::{StreamExt as _, stream};
-use plat_langs::{Tour, VueMapper, may_lead_inside};
+use plat_langs::{Tour, VueMapper, is_tsconfig, may_lead_inside};
 use plat_lsp::{
     Answer, Batch, Change, Failure, Joined, Limits, Location, Place, RelPath, Server, ServerSpec,
     StartError, join,
@@ -13,6 +13,7 @@ use plat_syntax::{Site, SourceFile};
 
 use crate::Folder;
 use crate::heritage::{Heritage, type_around};
+use crate::leads::Leads;
 use crate::overrides::overrides;
 
 /// Files to look up at the same time. The client limits the requests they add up to.
@@ -137,6 +138,39 @@ async fn ask(
     progress: &(impl Fn(Progress) + Sync),
     advance: &(impl Fn(usize) + Sync),
 ) -> Result<OfOne, ResolveError> {
+    let leads = (server.lang == LangId::TypeScript).then(|| Leads::new(folder));
+    let Some(leads) = leads.filter(|leads| !leads.is_empty()) else {
+        return search(folder, server, bases, None, progress, advance).await;
+    };
+    // The server was not made for configs that are not on the disk, and has crashed on some. If it
+    // does, we do without them.
+    let counted = AtomicUsize::new(0);
+    let count = |more| {
+        counted.fetch_add(more, Ordering::Relaxed);
+        advance(more);
+    };
+    let is_gone = |answer: &Option<Answer>| matches!(answer, Some(Answer::Failed(Failure::Gone)));
+    match search(folder, server, bases.clone(), Some(&leads), progress, &count).await {
+        Err(ResolveError::Failed(Failure::Gone)) => {}
+        Ok((by_file, _)) if by_file.values().flatten().any(is_gone) => {}
+        result => return result,
+    }
+    let count_new = |more: usize| {
+        let less = |counted: usize| Some(counted.saturating_sub(more));
+        let before = counted.try_update(Ordering::Relaxed, Ordering::Relaxed, less);
+        advance(more.saturating_sub(before.unwrap_or_default()));
+    };
+    search(folder, server, bases, None, progress, &count_new).await
+}
+
+async fn search(
+    folder: &Folder,
+    server: &LanguageServer,
+    bases: Bases<'_>,
+    leads: Option<&Leads<'_>>,
+    progress: &(impl Fn(Progress) + Sync),
+    advance: &(impl Fn(usize) + Sync),
+) -> Result<OfOne, ResolveError> {
     let LanguageServer { lang, spec, mapper } = server;
     if *lang == LangId::CSharp && folder.projects.is_empty() {
         return Err(ResolveError::NoProject);
@@ -147,15 +181,19 @@ async fn ask(
     }
     let server = Server::start(&spec, folder.workspace.clone(), Limits::default()).await?;
     let client = server.client();
+    // Before the code, so that the server knows what to do with it.
+    let mut configs = leads.map(|leads| leads.for_all(folder)).unwrap_or_default();
     if let Some(mapper) = mapper {
-        // Before the components, so that the server knows what to do with them.
-        let configure = |(file, text): (&RelPath, &String)| {
-            let text = mapper.configure(text)?;
-            Some(Change::Text { file: file.clone(), language: "jsonc", text })
-        };
-        let configs: Vec<Change> = folder.configs.iter().filter_map(configure).collect();
-        client.sync(configs).await;
+        for (file, text) in &folder.configs {
+            configs.entry(file.clone()).or_insert_with(|| text.clone());
+        }
+        for (_, text) in configs.iter_mut().filter(|(file, _)| is_tsconfig(file.as_str())) {
+            if let Some(configured) = mapper.configure(text) {
+                *text = configured;
+            }
+        }
     }
+    client.sync(in_order(folder, configs)).await;
     let sources = || folder.sources.iter().filter(|(_, source)| source.grammar.lang() == *lang);
     let texts = sources().map(|(file, source)| (file, source.text.as_str())).collect();
     let projects: Vec<&RelPath> = folder.projects.keys().collect();
@@ -180,7 +218,11 @@ async fn ask(
     };
     let mut by_file: BTreeMap<RelPath, Vec<Option<Answer>>> = BTreeMap::new();
     let mut is_ready = false;
-    while let Some(files) = tour.next().await? {
+    loop {
+        if let Some(leads) = leads {
+            client.sync(in_order(folder, leads.for_strays(tour.strays()))).await;
+        }
+        let Some(files) = tour.next().await? else { break };
         if !is_ready {
             client.ready().await?;
             progress(Progress::Ready(*lang));
@@ -222,6 +264,23 @@ async fn ask(
     let problems = client.status().borrow().problems.clone();
     server.stop().await;
     Ok((by_file, problems))
+}
+
+/// How to show config files to TypeScript's server that are different from those on the disk, or not
+/// there at all.
+fn in_order(folder: &Folder, configs: BTreeMap<RelPath, String>) -> Vec<Change> {
+    let show = |file: &RelPath, text| Change::Text { file: file.clone(), language: "jsonc", text };
+    let (mut real, made_up): (Vec<_>, Vec<_>) =
+        configs.into_iter().partition(|(file, _)| folder.configs.contains_key(file));
+    // The server loads the whole project of a `tsconfig.json` as soon as it is opened. We will come
+    // to each one later, so they are empty at first. The outer ones go first, because it looks at
+    // them as well.
+    real.sort_by_key(|(file, _)| file.as_str().matches('/').count());
+    let empty = real.iter().map(|(file, _)| show(file, r#"{ "files": [] }"#.to_owned()));
+    let empty: Vec<Change> = empty.collect();
+    // It only finds what we made up if that is there before the first one that refers to it.
+    let texts = made_up.into_iter().chain(real).map(|(file, text)| show(&file, text));
+    empty.into_iter().chain(texts).collect()
 }
 
 /// Turns the answer around. A server tells what implements a member, given by its file and the

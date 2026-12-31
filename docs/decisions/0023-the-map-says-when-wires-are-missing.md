@@ -39,7 +39,7 @@ excalidraw, and nothing at all in some other cases below.
 |---|---|
 | Packages that some `package.json` around the code asks for | How many there are, and `npm install`, or the same with pnpm, Yarn or Bun |
 | Packages in archives, as with Yarn's Plug'n'Play | That the server cannot read those, and which setting helps |
-| A package in the same folder that leads to its built files | That nothing shows who uses it. Before, this looked like 100% found |
+| A package in the same folder that leads to its built files | That nothing shows who uses it. Before, this looked like 100% found. Only if we cannot find its code, see [0025](0025-packages-lead-to-their-code.md) |
 | Other names, such as `@/store` | That no `package.json` or `tsconfig.json` says what they are |
 
 There is no warning about packages without types, pictures, styles, or what comes with Node.js. If less than one import

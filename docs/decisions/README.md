@@ -29,3 +29,4 @@ To change one, add a new page that replaces it. Do not rewrite the old one.
 | [0022](0022-code-opens-in-the-users-editor.md) | Code opens in the user's own editor |
 | [0023](0023-the-map-says-when-wires-are-missing.md) | The map says when wires are missing, and why |
 | [0024](0024-typescript-projects-one-after-the-other.md) | TypeScript's server goes through one project after the other |
+| [0025](0025-packages-lead-to-their-code.md) | Packages in the folder lead to their code, not to what is built from it |

@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use camino::Utf8PathBuf;
 use plat_engine::{
-    Answers, Folder, Graph, Health, LanguageServer, Links, Map, Places, Wires, references, resolve,
-    scene, wires,
+    Answers, Folder, Graph, Health, LanguageServer, Links, Map, Places, Progress, Wires,
+    references, resolve, scene, wires,
 };
 use plat_langs::{roslyn_program, typescript_program};
 use plat_lsp::{RelPath, ServerSpec};
@@ -494,6 +494,216 @@ async fn a_package_that_one_place_finds_is_not_lost() {
     let expected = "@shop/core is not installed, so wires are missing: 1 import leads nowhere. Run \
                     `npm install` in `docs`, then refresh the map.";
     assert_eq!(health(&folder, &answers).missing, [expected]);
+}
+
+/// A folder with a package, linked to where others look for it.
+fn write_linked(name: &str, files: &[(&str, &str)], links: &[(&str, &str)]) -> PathBuf {
+    let root = write(name, files);
+    for (link, target) in links {
+        let (link, target) = (root.join(link), root.join(target));
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        // Junctions, unlike symbolic links, need no special rights.
+        #[cfg(windows)]
+        {
+            let windows = |path: PathBuf| path.to_str().unwrap().replace('/', "\\");
+            let mut command = std::process::Command::new("cmd");
+            command.args(["/C", "mklink", "/J", &windows(link), &windows(target)]);
+            assert!(command.output().unwrap().status.success());
+        }
+    }
+    root
+}
+
+/// Packages that lead to what they are built into, and code that uses them.
+const BUILT: [(&str, &str); 28] = [
+    (".gitignore", "dist"),
+    (
+        "core/package.json",
+        r#"{ "name": "@shop/core", "exports": { ".": { "types": "./dist/index.d.ts" },
+             "./web": "./dist/web.mjs", "./parts/*": "./dist/parts/*.js" } }"#,
+    ),
+    // Only this one says what `~` means in there.
+    (
+        "core/tsconfig.json",
+        r#"{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "noEmit": true,
+             "declarationDir": "types", "paths": { "~/*": ["./src/*"] } }, "include": ["src"] }"#,
+    ),
+    ("core/src/index.ts", "export { Cart } from '~/cart';"),
+    (
+        "core/src/cart.ts",
+        "import { log, out } from '@shop/log';\nimport { tax } from '@shop/tax';\n\
+         export class Cart { pay() { log(); out.write(); return tax(); } }",
+    ),
+    ("core/src/web/index.ts", "export function page() {}"),
+    ("core/src/parts/list.ts", "export function list() {}"),
+    (
+        "log/package.json",
+        r#"{ "name": "@shop/log", "exports": { "import": { "types": "./lib/main.d.ts" },
+             "require": { "types": "./lib/main.d.cts" } } }"#,
+    ),
+    ("log/tsconfig.json", r#"{ "files": [], "references": [{ "path": "./tsconfig.lib.json" }] }"#),
+    (
+        "log/tsconfig.lib.json",
+        r#"{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler",
+             "paths": { "@out": ["./src/out.ts"] } }, "include": ["src"] }"#,
+    ),
+    (
+        "log/src/main.ts",
+        "import { out } from '@out';\nexport { out };\nexport const log = () => out.write();",
+    ),
+    ("log/src/out.ts", "export const out = { write() {} };"),
+    ("tax/package.json", r#"{ "name": "@shop/tax", "main": "dist/tax" }"#),
+    ("tax/tsconfig.json", STRICT),
+    ("tax/src/tax.ts", "import { Unit } from '@shop/unit';\nexport const tax = () => new Unit();"),
+    ("unit/package.json", r#"{ "name": "@shop/unit", "main": "dist/unit" }"#),
+    ("unit/tsconfig.json", STRICT),
+    ("unit/src/unit.ts", "export class Unit { round() {} }"),
+    // It has no rules of its own.
+    ("size/package.json", r#"{ "name": "@shop/size", "types": "dist/size.d.ts" }"#),
+    ("size/size.ts", "export function size() {}"),
+    ("web/package.json", r#"{ "name": "web" }"#),
+    (
+        "web/tsconfig.json",
+        r#"{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler",
+             "paths": { "~/*": ["./*"] } } }"#,
+    ),
+    ("web/cart.ts", "export const Cart = 'something else';"),
+    (
+        "web/main.ts",
+        "import { Cart } from '@shop/core';\nimport { page } from '@shop/core/web';\n\
+         import { list } from '@shop/core/parts/list';\nimport { size } from '@shop/size';\n\
+         export function main() { new Cart().pay().round(); page(); list(); size(); }",
+    ),
+    // Here, TypeScript takes imports for calls of `require`.
+    ("node/package.json", r#"{ "name": "node", "type": "module" }"#),
+    (
+        "node/tsconfig.json",
+        r#"{ "compilerOptions": { "module": "nodenext" }, "include": ["*.cts"] }"#,
+    ),
+    ("node/main.cts", "import { log } from '@shop/log';\nlog();"),
+    // Nothing covers this one.
+    ("tools/tax.ts", "import { tax } from '@shop/tax';\ntax().round();"),
+];
+
+const LINKS: [(&str, &str); 5] = [
+    ("node_modules/@shop/core", "core"),
+    ("node_modules/@shop/log", "log"),
+    ("node_modules/@shop/tax", "tax"),
+    ("node_modules/@shop/unit", "unit"),
+    ("web/node_modules/@shop/size", "size"),
+];
+
+/// By their paths in the packages.
+const LED: [&str; 15] = [
+    "main.cts/ -> src/main.ts/log().",
+    "main.ts/main(). -> size.ts/size().",
+    "main.ts/main(). -> src/cart.ts/Cart#",
+    "main.ts/main(). -> src/cart.ts/Cart#pay().",
+    "main.ts/main(). -> src/parts/list.ts/list().",
+    "main.ts/main(). -> src/unit.ts/Unit#round().",
+    "main.ts/main(). -> src/web/index.ts/page().",
+    "src/cart.ts/Cart#pay(). -> src/main.ts/log().",
+    "src/cart.ts/Cart#pay(). -> src/out.ts/out=write().",
+    "src/cart.ts/Cart#pay(). -> src/tax.ts/tax().",
+    "src/index.ts/ -> src/cart.ts/Cart#",
+    "src/main.ts/log(). -> src/out.ts/out=write().",
+    "src/tax.ts/tax(). -> src/unit.ts/Unit#",
+    "tools/tax.ts/ -> src/tax.ts/tax().",
+    "tools/tax.ts/ -> src/unit.ts/Unit#round().",
+];
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn packages_lead_to_their_code_instead_of_what_is_built() {
+    let old = "export declare class Cart { pay(): void }";
+    let built = [&BUILT[..], &[("core/dist/index.d.ts", old)]].concat();
+    let (without, with) = tokio::join!(
+        uses(read(&write_linked("packages-unbuilt", &BUILT, &LINKS))),
+        uses(read(&write_linked("packages-built", &built, &LINKS))),
+    );
+    assert_eq!(without, LED);
+    assert_eq!(with, LED);
+}
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn files_stay_in_their_project_when_another_one_needs_them() {
+    let files = [
+        // This covers all files that are in no other project.
+        ("jsconfig.json", STRICT),
+        ("globals.d.ts", "declare const SHOP: { open(): void };"),
+        ("core/package.json", r#"{ "name": "@shop/core", "main": "dist/index.js" }"#),
+        (
+            "core/tsconfig.json",
+            r#"{ "compilerOptions": { "module": "esnext", "moduleResolution": "bundler",
+                 "paths": { "~/*": ["./src/*"] } }, "include": ["src/*.ts"] }"#,
+        ),
+        ("core/src/index.js", "export function open() { SHOP.open(); }"),
+        // They need each other.
+        ("core/src/a.ts", "import { b } from '~/b';\nimport { show } from '@shop/web';\nb(show);"),
+        ("core/src/b.ts", "export function b(then: () => void) {}"),
+        ("web/package.json", r#"{ "name": "@shop/web", "main": "dist/main.js" }"#),
+        ("web/tsconfig.json", STRICT),
+        ("web/main.ts", "import { open } from '@shop/core';\nexport const show = () => open();"),
+    ];
+    let links = [("node_modules/@shop/core", "core"), ("node_modules/@shop/web", "web")];
+    let expected = [
+        "main.ts/show(). -> src/index.js/open().",
+        "src/a.ts/ -> main.ts/show().",
+        "src/a.ts/ -> src/b.ts/b().",
+        "src/index.js/open(). -> globals.d.ts/open().",
+    ];
+    assert_eq!(uses(read(&write_linked("packages-global", &files, &links))).await, expected);
+}
+
+/// Passes everything on to the server, but gives up after some questions if the server was shown
+/// something that we made up.
+const FRAGILE: &str = r"
+    const { spawn } = require('node:child_process');
+    const [limit, program, ...options] = process.argv.slice(2);
+    const server = spawn(program, options, { stdio: ['pipe', 'inherit', 'inherit'] });
+    server.on('exit', (code) => process.exit(code ?? 1));
+    let isMadeUp = false;
+    let questions = 0;
+    process.stdin.on('data', (part) => {
+        isMadeUp ||= part.includes('/.plat/');
+        questions += part.toString().split('textDocument/definition').length - 1;
+        if (isMadeUp && questions >= limit) server.kill();
+        else server.stdin.write(part);
+    });
+    process.stdin.on('end', () => server.stdin.end());
+";
+
+#[tokio::test]
+#[ignore = "needs `cargo xtask servers`"]
+async fn a_server_that_cannot_cope_with_what_we_make_up_does_without() {
+    let root = write_linked("packages-fragile", &BUILT, &LINKS);
+    let script = root.with_extension("js");
+    fs::write(&script, FRAGILE).unwrap();
+    let folder = read(&root);
+    let check = async |limit: &str| {
+        let mut fragile = server(LangId::TypeScript);
+        let program = std::mem::replace(&mut fragile.spec.program, "node".into());
+        let before = [script.clone().into(), limit.into(), program.into()];
+        fragile.spec.args.splice(0..0, before);
+        let steps = std::sync::Mutex::new(vec![]);
+        let progress = |step| {
+            if let Progress::Resolved { done, of } = step {
+                steps.lock().unwrap().push((done, of));
+            }
+        };
+        let answers = resolve(&folder, &[fragile], progress).await;
+        assert!(answers.failures.is_empty(), "{:?}", answers.failures);
+        // Only what is in the same package.
+        let wires = list_wires(&folder, &answers);
+        assert!(wires.contains("Cart") && !wires.contains("page"), "{wires}");
+        let steps = steps.into_inner().unwrap();
+        assert!(steps.iter().all(|(done, of)| done <= of), "{steps:?}");
+        assert!(steps.last().is_some_and(|(done, of)| done == of), "{steps:?}");
+    };
+    tokio::join!(check("0"), check("20"));
 }
 
 #[tokio::test]

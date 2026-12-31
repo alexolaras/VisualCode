@@ -105,6 +105,12 @@ impl Workspace {
         self.root.join(file.as_str())
     }
 
+    /// Where a path leads in the end, if it takes links. `None` for places that are not inside.
+    pub fn follow(&self, path: &Utf8Path) -> Option<RelPath> {
+        let path = Utf8PathBuf::from_path_buf(dunce::canonicalize(path).ok()?).ok()?;
+        to_slashes(&path).strip_prefix(&self.prefix).map(RelPath::new)
+    }
+
     pub fn locate(&self, uri: &str) -> Place {
         path_of(uri)
             .and_then(|path| path.strip_prefix(&self.prefix).map(RelPath::new))

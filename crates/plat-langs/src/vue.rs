@@ -1,8 +1,10 @@
 use std::fs;
 
-use camino::{Utf8Path, Utf8PathBuf};
+use camino::Utf8PathBuf;
 use plat_lsp::ServerSpec;
 use serde_json::json;
+
+use crate::tsconfig::{value_of, with};
 
 /// Lets TypeScript's server read Vue components.
 ///
@@ -54,36 +56,14 @@ impl VueMapper {
     /// A `tsconfig.json` with the mapper added, for the server's eyes only: the file on disk
     /// stays as it is. `None` if the project brings a mapper itself.
     pub fn configure(&self, config: &str) -> Option<String> {
-        if config.contains("\"contentMappers\"") {
+        if value_of(config, "contentMappers").is_some() {
             return None;
         }
-        let (before, after) = config.split_at(opening_brace(config)? + 1);
-        let mappers = json!([{ "package": self.mapper() }]);
-        Some(format!("{before} \"contentMappers\": {mappers},{after}"))
+        with(config, "contentMappers", &json!([{ "package": self.mapper() }]).to_string())
     }
 
     fn mapper(&self) -> String {
         self.packages.join("@vue/content-mapper").as_str().replace('\\', "/")
-    }
-}
-
-/// Whether a file tells TypeScript how to compile.
-pub fn is_tsconfig(path: &str) -> bool {
-    let name = Utf8Path::new(path).file_name().unwrap_or_default();
-    (name.starts_with("tsconfig") || name.starts_with("jsconfig")) && name.ends_with(".json")
-}
-
-/// Where the outermost object starts. These files may have comments in front of it.
-fn opening_brace(config: &str) -> Option<usize> {
-    let mut at = 0;
-    loop {
-        let rest = &config[at..];
-        at += match rest.trim_start_matches('\u{feff}').trim_start() {
-            text if text.starts_with("//") => rest.find("//")? + text.find('\n')? + 1,
-            text if text.starts_with("/*") => rest.find("/*")? + text.find("*/")? + 2,
-            text if text.starts_with('{') => return Some(at + rest.find('{')?),
-            _ => return None,
-        };
     }
 }
 
@@ -92,26 +72,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn adds_itself_to_any_config() {
+    fn adds_itself_to_a_config_unless_there_is_a_mapper() {
         let mapper = VueMapper::new("/tools/node_modules".into());
         let entry = r#""contentMappers": [{"package":"/tools/node_modules/@vue/content-mapper"}],"#;
-        for (before, after) in [
-            ("{", "}"),
-            ("{", "\n  // All of it.\n  \"include\": [\"src\"],\n}\n"),
-            ("\u{feff}/* { */\n// { \"a\": 1 }\n\n{", " \"extends\": \"./base.json\" }"),
-        ] {
-            let expected = format!("{before} {entry}{after}");
-            assert_eq!(mapper.configure(&format!("{before}{after}")), Some(expected));
-        }
+        assert_eq!(mapper.configure("{}"), Some(format!("{{ {entry}}}")));
         assert_eq!(mapper.configure(r#"{ "contentMappers": [] }"#), None);
-        assert_eq!(mapper.configure("// only a comment"), None);
         assert_eq!(mapper.configure(""), None);
-    }
-
-    #[test]
-    fn knows_a_config_by_its_name() {
-        assert!(is_tsconfig("tsconfig.json") && is_tsconfig("app/tsconfig.app.json"));
-        assert!(is_tsconfig("web/jsconfig.json"));
-        assert!(!is_tsconfig("package.json") && !is_tsconfig("tsconfig.json/a.ts"));
     }
 }

@@ -37,7 +37,7 @@ rayon = "1.12"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 scip = "0.10"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 smol_str = "0.3"
 tauri = "2.13.1"
 tauri-build = "2.8.1"

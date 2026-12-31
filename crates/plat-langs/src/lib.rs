@@ -5,6 +5,7 @@
 
 mod csharp;
 mod tour;
+mod tsconfig;
 mod vue;
 
 use std::collections::HashSet;
@@ -19,7 +20,8 @@ use serde_json::json;
 
 pub use csharp::{BUILD_FILES, is_build_file, roslyn_program};
 pub use tour::Tour;
-pub use vue::{VueMapper, is_tsconfig};
+pub use tsconfig::{TSCONFIGS, is_for_node, is_tsconfig, with_references};
+pub use vue::VueMapper;
 
 /// How to run the server for a language, given its executable.
 pub fn server(lang: LangId, program: PathBuf) -> ServerSpec {

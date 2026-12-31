@@ -89,6 +89,9 @@ details.
 
 The engine reads all of them. "On the map" says whether the window shows them.
 
+In a repository with several TypeScript packages, wires lead from one to the code of the other, even where
+`package.json` leads to built files. Decision [25](docs/decisions/0025-packages-lead-to-their-code.md) says how.
+
 If packages are missing, so are wires. Then "Wires are missing" stands below the map. Click it to see which packages
 those are and how to install them. If they were there the last time, code that has not changed keeps its old wires. The
 details are in decision [23](docs/decisions/0023-the-map-says-when-wires-are-missing.md).
