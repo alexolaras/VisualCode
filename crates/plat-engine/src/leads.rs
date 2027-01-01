@@ -409,10 +409,6 @@ fn same_place(file: &str, stem: &str, code: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
-    use plat_model::LangId;
-
     use super::*;
 
     /// What a package with these files leads to, as `path = code (folder = folder)`. First with
@@ -512,6 +508,11 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn changes_only_what_somebody_needs() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        use plat_model::LangId;
+
         let home = std::env::temp_dir().join(format!("plat-leads-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         let shown = |name: &str, files: &[(&str, &str)]| {
@@ -525,8 +526,7 @@ mod tests {
                 fs::write(path, text).unwrap();
             }
             fs::create_dir_all(root.join("app/node_modules")).unwrap();
-            std::os::unix::fs::symlink(root.join("both"), root.join("app/node_modules/both"))
-                .unwrap();
+            symlink(root.join("both"), root.join("app/node_modules/both")).unwrap();
             let folder = Folder::read(&root, &[LangId::TypeScript]).unwrap();
             let shown = Leads::new(&folder).for_all(&folder);
             let shown: Vec<&str> = shown.keys().map(RelPath::as_str).collect();
