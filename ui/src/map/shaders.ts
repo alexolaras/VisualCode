@@ -102,36 +102,18 @@ void main() {
 /** Letters lower than this many pixels are left out. */
 export const SMALLEST_LETTERS = 5;
 
-/**
- * A small container shows only its name, which keeps the map readable and limits what there is to
- * draw. A larger one shows its contents. In between, the name fades out and the contents fade in,
- * depending on how large the contents are on the screen, in pixels.
- */
-export const NAME_FADES = { from: 130, to: 185 };
-export const CONTENTS_FADE = { from: 165, to: 220 };
-
 export const LETTER_VERTEX = `#version 300 es
 in vec2 aCorner;
 in vec4 aRect;
 in vec4 aCell;
-// Font size, and the size of the contents of the block. Zero if this has nothing to do with
-// contents, and negative if it goes away when they appear.
-in vec2 aLook;
+in float aSize;
+in float aOpacity;
 out vec2 vCell;
 flat out float vOpacity;
 ${PLACE}
-float progress(float size, float start, float end) {
-  return clamp((size - start) / (end - start), 0.0, 1.0);
-}
-
 void main() {
   float scale = uWorldTransformMatrix[0][0] * uTransformMatrix[0][0];
-  vOpacity = uColor.a * smoothstep(${SMALLEST_LETTERS.toFixed(1)}, ${(SMALLEST_LETTERS + 3).toFixed(1)}, aLook.x * scale);
-  if (aLook.y > 0.0) {
-    vOpacity *= progress(aLook.y * scale, ${CONTENTS_FADE.from.toFixed(1)}, ${CONTENTS_FADE.to.toFixed(1)});
-  } else if (aLook.y < 0.0) {
-    vOpacity *= 1.0 - progress(-aLook.y * scale, ${NAME_FADES.from.toFixed(1)}, ${NAME_FADES.to.toFixed(1)});
-  }
+  vOpacity = uColor.a * aOpacity * smoothstep(${SMALLEST_LETTERS.toFixed(1)}, ${(SMALLEST_LETTERS + 3).toFixed(1)}, aSize * scale);
   vCell = aCell.xy + aCorner * aCell.zw;
   gl_Position = onScreen(aRect.xy + aCorner * aRect.zw);
 }

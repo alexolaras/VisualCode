@@ -16,7 +16,6 @@ import { blockColor } from './palette';
 import {
   BLOCK_FRAGMENT,
   BLOCK_VERTEX,
-  CONTENTS_FADE,
   LETTER_FRAGMENT,
   LETTER_VERTEX,
   SMALLEST_LETTERS,
@@ -25,7 +24,14 @@ import {
 } from './shaders';
 import type { Tile } from './tile';
 import { allStrokes, type Strokes, tracedStrokes } from './wires';
-import { largestName, largestSignature, type Writing, writeNames, writeSignatures } from './writing';
+import {
+  largestName,
+  largestSignature,
+  type Part,
+  type Writing,
+  writeNames,
+  writeSignatures,
+} from './writing';
 
 /** How strong signatures are. They must not compete with names. */
 const SIGNATURE_OPACITY = 0.7;
@@ -105,31 +111,22 @@ export class ScopeView {
     this.scale = tile.scale * outer.scale;
     this.depth = outer.depth + 1;
     this.#materials = materials;
-    const contents = () => new Map(this.inside.map((scope) => [scope.tile.id, scope.size / this.scale]));
     const { letters } = materials;
     this.texts = [
-      new Text(this, materials, largestName(tile), 1, () => writeNames(tile, contents(), letters)),
+      new Text(this, materials, largestName(tile), 1, () => writeNames(tile, this.containers, letters)),
       new Text(this, materials, largestSignature(tile), SIGNATURE_OPACITY, () =>
-        writeSignatures(tile, contents(), letters),
+        writeSignatures(tile, this.containers, letters),
       ),
     ];
     around?.inside.push(this);
   }
 
-  /** How much of the scope there is to see, from 0 to 1. */
-  visibility(camera: Camera, screen: Size): number {
+  isOnScreen(camera: Camera, screen: Size): boolean {
     const scale = this.scale * camera.zoom;
     const x = (this.x - camera.x) * camera.zoom + screen.width / 2;
     const y = (this.y - camera.y) * camera.zoom + screen.height / 2;
     const { width, height } = this.tile;
-    if (x >= screen.width || y >= screen.height || x + width * scale <= 0 || y + height * scale <= 0) {
-      return 0;
-    }
-    if (this.depth === 0) {
-      return 1;
-    }
-    const size = this.size * camera.zoom;
-    return Math.min(1, Math.max(0, (size - CONTENTS_FADE.from) / (CONTENTS_FADE.to - CONTENTS_FADE.from)));
+    return x < screen.width && y < screen.height && x + width * scale > 0 && y + height * scale > 0;
   }
 
   /** The side of a square with the same area, in root coordinates. */
@@ -148,10 +145,15 @@ export class ScopeView {
     return found < 0 ? undefined : found;
   }
 
+  /** The ids of its blocks that have something inside. */
+  get containers(): ReadonlySet<number> {
+    return new Set(this.inside.map((scope) => scope.tile.id));
+  }
+
   /** The blocks that have nothing inside, by their position. */
   get leaves(): readonly number[] {
     if (!this.#leaves) {
-      const containers = new Set(this.inside.map((scope) => scope.tile.id));
+      const { containers } = this;
       this.#leaves = Array.from(this.tile.ids.keys()).filter(
         (block) => !containers.has(this.tile.ids[block]),
       );
@@ -191,7 +193,10 @@ export class ScopeView {
     return x >= this.x && y >= this.y && x < this.x + width * this.scale && y < this.y + height * this.scale;
   }
 
-  /** Follows the camera. `layer` is where scopes of this depth go. */
+  /**
+   * Follows the camera. `visibility` is how much there is to see of it, from 0 to 1, and `layer` is
+   * where scopes of this depth go.
+   */
   show(camera: Camera, screen: Size, visibility: number, layer: Container) {
     if (!this.#container) {
       this.#container = this.#build();
@@ -258,6 +263,8 @@ export class ScopeView {
  */
 export class Text {
   #mesh: Mesh<Geometry, Shader> | undefined;
+  /** What depends on whether a container is open, and how far it was in the last picture. */
+  #parts: (Part & { openness?: number })[] = [];
 
   constructor(
     readonly scope: ScopeView,
@@ -283,15 +290,32 @@ export class Text {
   }
 
   build() {
-    const { rects, cells, looks } = this.write();
+    const { rects, cells, sizes, parts } = this.write();
     const attributes = {
       aRect: new Float32Array(rects),
       aCell: new Float32Array(cells),
-      aLook: new Float32Array(looks),
+      aSize: new Float32Array(sizes),
+      aOpacity: new Float32Array(sizes.length).fill(1),
     };
-    this.#mesh = squares(rects.length / 4, attributes, this.materials, this.materials.names);
+    this.#parts = parts;
+    this.#mesh = squares(sizes.length, attributes, this.materials, this.materials.names);
     this.#mesh.alpha = this.opacity;
     this.scope.add(this.#mesh);
+  }
+
+  /** Shows what belongs to open or to closed containers. `openness` has all of them, by their ids. */
+  follow(openness: ReadonlyMap<number, number>) {
+    const changed = this.#parts.filter((part) => part.openness !== openness.get(part.id));
+    const buffer = this.#mesh?.geometry.getBuffer('aOpacity');
+    if (!buffer || changed.length === 0) {
+      return;
+    }
+    for (const part of changed) {
+      const open = openness.get(part.id) ?? 0;
+      buffer.data.fill(part.whenOpen ? open : 1 - open, part.from, part.to);
+      part.openness = open;
+    }
+    buffer.update();
   }
 
   drop() {

@@ -9,7 +9,7 @@ export const LAST = 1e12;
 /** When the budget changes, wires take about this many milliseconds to follow. */
 const FADE = 100;
 /** Longer pauses than this between two pictures do not count. Nothing was drawn, so nothing faded. */
-const FRAME = 32;
+export const FRAME = 32;
 
 /**
  * The place of each wire in the order of all wires of the map, by tile. The one that stands for

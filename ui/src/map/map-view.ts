@@ -4,6 +4,7 @@ import { approach, lastInBudget, rankWires } from './budget';
 import { type Area, type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
 import { CodeLayer, type CodePlace, type OpenLine, type ReadCode } from './code-layer';
 import { Letters } from './letters';
+import { isMostlyOpen, openness } from './opening';
 import { BACKGROUND, blockColor, SELECTION } from './palette';
 import { follow, type Path, pathTo } from './path';
 import { Materials, ScopeView, type Text } from './scope-view';
@@ -45,8 +46,10 @@ export class MapView {
   #scopes = new Map<number, ScopeView>();
   /** One for each depth, so that contents are drawn on top of their containers. */
   #layers: Container[] = [];
-  /** What the last picture was made of. */
-  #shown = new Set<ScopeView>();
+  /** What the last picture was made of, and how much there was to see of each. */
+  #shown = new Map<ScopeView, number>();
+  /** How far each container in it was open, by its id. */
+  #open = new Map<number, number>();
   /** Names and signatures that there are, those seen longest ago first. */
   #texts = new Set<Text>();
   #camera: Camera = { x: 0, y: 0, zoom: 1 };
@@ -58,8 +61,9 @@ export class MapView {
   #traced = new Set<ScopeView>();
   /** How many wires there are to choose from. */
   #wires = 0;
-  /** The last rank that had full strength in the last picture, and when that was. */
+  /** The last rank that had full strength in the last picture. */
   #lastRank: number | undefined;
+  /** When that was. */
   #drawn = 0;
   #frame = new Graphics();
   #flight = 0;
@@ -152,12 +156,14 @@ export class MapView {
     const middle = before && this.#pathTo(before.tile.id);
     const selected = this.#selected && this.#pathTo(idOf(this.#selected));
     const withCode = new Map(this.#codes.ids.map((id) => [id, this.#pathTo(id)]));
+    const open = [...this.#open].filter(([, share]) => isMostlyOpen(share)).map(([id]) => this.#pathTo(id));
     this.#selected = undefined;
     for (const scope of this.#scopes.values()) {
       scope.destroy();
     }
     this.#scopes.clear();
     this.#shown.clear();
+    this.#open.clear();
     this.#texts.clear();
     this.#traced.clear();
     const ranks = rankWires(tiles);
@@ -176,6 +182,12 @@ export class MapView {
       const path = withCode.get(id);
       return path && this.#follow(path);
     });
+    for (const path of open) {
+      const id = this.#follow(path);
+      if (id !== undefined) {
+        this.#open.set(id, 1);
+      }
+    }
     if (selected) {
       const id = this.#follow(selected);
       this.#select(id === undefined ? undefined : this.#find(id));
@@ -240,20 +252,25 @@ export class MapView {
 
   /** Draws the current state at once. Tells whether something is missing or still changes. */
   draw(): boolean {
-    const shown = new Set<ScopeView>();
+    const now = performance.now();
+    const passed = now - this.#drawn;
+    this.#drawn = now;
+    const shown = new Map<ScopeView, number>();
+    const open = new Map<number, number>();
     let missing: Text | undefined;
     let left = 0;
     const ranks: number[] = [];
-    const visit = (scope: ScopeView) => {
-      const visibility = scope.visibility(this.#camera, this.screen);
-      if (visibility === 0) {
-        // Its contents are even smaller, and just as far away.
+    const visit = (scope: ScopeView, visibility: number) => {
+      if (visibility === 0 || !scope.isOnScreen(this.#camera, this.screen)) {
         return;
       }
-      shown.add(scope);
+      shown.set(scope, visibility);
       const layer = this.#layer(scope.depth);
       scope.show(this.#camera, this.screen, visibility, layer);
       ranks.push(...scope.ranksInView(this.#camera, this.screen));
+      for (const { size, tile } of scope.inside) {
+        open.set(tile.id, openness(size * this.#camera.zoom, this.#open.get(tile.id), passed));
+      }
       for (const text of scope.texts) {
         const readable = text.isReadable(this.#camera);
         text.visible = readable;
@@ -261,32 +278,35 @@ export class MapView {
           // Moves it to the end, away from those that are dropped first.
           this.#texts.delete(text);
           this.#texts.add(text);
+          text.follow(open);
         } else if (readable) {
           missing ??= text;
           left++;
         }
       }
-      scope.inside.forEach(visit);
+      for (const inside of scope.inside) {
+        visit(inside, visibility * (open.get(inside.tile.id) ?? 0));
+      }
     };
     const [root] = this.#scopes.values();
     if (root) {
-      visit(root);
+      visit(root, 1);
     }
     // While references are brought out, all other wires step back.
     const goal = this.#traced.size > 0 ? 0 : lastInBudget(ranks, this.#wires);
-    const now = performance.now();
-    this.#lastRank = approach(this.#lastRank ?? goal, goal, now - this.#drawn);
-    this.#drawn = now;
+    this.#lastRank = approach(this.#lastRank ?? goal, goal, passed);
     this.#materials.lastRank = this.#lastRank;
-    for (const scope of this.#shown) {
+    for (const scope of this.#shown.keys()) {
       if (!shown.has(scope)) {
         scope.hide();
       }
     }
     this.#shown = shown;
+    this.#open = open;
     // One per frame keeps the movement smooth. All of them appear within a moment.
     if (missing) {
       missing.build();
+      missing.follow(open);
       this.#texts.add(missing);
       const [oldest] = this.#texts;
       if (this.#texts.size > TEXTS_KEPT) {
@@ -297,17 +317,17 @@ export class MapView {
     this.#drawFrame();
     this.#app.render();
     const isCodeMissing = this.#codes.draw(this.#codeOnScreen(), this.#camera, this.screen);
-    return left > 1 || this.#lastRank !== goal || isCodeMissing;
+    const isFading = [...open.values()].some((share) => share > 0 && share < 1);
+    return left > 1 || this.#lastRank !== goal || isFading || isCodeMissing;
   }
 
   /** Where to show code: on the blocks that are large enough, and on the one that someone reads. */
   #codeOnScreen(): Map<number, CodePlace> {
     const { zoom } = this.#camera;
     const found: { id: number; place: CodePlace; distance: number }[] = [];
-    for (const scope of this.#shown) {
+    for (const [scope, visibility] of this.#shown) {
       const unit = scope.scale * zoom;
-      const isOpen = scope.visibility(this.#camera, this.screen) === 1;
-      if (!isOpen || unit < CODE_FROM * CODE_STAYS) {
+      if (visibility < 1 || unit < CODE_FROM * CODE_STAYS) {
         continue;
       }
       for (const block of scope.leaves) {
@@ -403,15 +423,17 @@ export class MapView {
     const { x, y } = pointAt(this.#camera, this.screen, screenX, screenY);
     let found: Place | undefined;
     let [scope]: (ScopeView | undefined)[] = [...this.#scopes.values()];
-    // Contents that only begin to appear are not what people click on.
-    while (scope && scope.visibility(this.#camera, this.screen) >= 0.5) {
+    while (scope) {
       const block = scope.blockAt(x, y);
       if (block === undefined) {
         break;
       }
       found = { scope, block };
       const id = idOf(found);
-      scope = scope.inside.find((inside) => inside.tile.id === id);
+      // Contents that only begin to appear are not what people click on.
+      scope = isMostlyOpen(this.#open.get(id))
+        ? scope.inside.find((inside) => inside.tile.id === id)
+        : undefined;
     }
     return found;
   }

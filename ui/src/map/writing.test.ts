@@ -32,10 +32,10 @@ function tileOf(...blocks: [name: string, signature: string, width: number, heig
   } as Tile;
 }
 
-function written(write: typeof writeNames, tile: Tile, contents = new Map<number, number>()) {
+function written(write: typeof writeNames, tile: Tile, containers = new Set<number>()) {
   const lines = new Lines();
-  const { rects, looks } = write(tile, contents, lines as unknown as Letters);
-  expect(looks.length).toBe(rects.length / 2);
+  const { rects, sizes } = write(tile, containers, lines as unknown as Letters);
+  expect(sizes.length).toBe(rects.length / 4);
   return lines.written;
 }
 
@@ -69,17 +69,32 @@ test('a signature uses the lines there are, and the last one is cut off', () => 
 });
 
 test('a block with contents has its signature next to its name, if there is room', () => {
-  const contents = new Map([
-    [1, 100],
-    [2, 100],
-  ]);
+  const containers = new Set([1, 2]);
   const tile = tileOf(['Order', 'extends Entity', 240, 200], ['OrderRepository', 'extends Entity', 180, 200]);
-  const [name] = written(writeNames, tile, contents);
-  const signatures = written(writeSignatures, tile, contents);
+  const [name] = written(writeNames, tile, containers);
+  const signatures = written(writeSignatures, tile, containers);
   expect(signatures.map(({ text }) => text)).toEqual(['extends Entity']);
   expect(signatures[0].x).toBeGreaterThan(name.x + 5 * 0.6 * name.size);
   // Letters of both stand on the same line.
   expect(signatures[0].y + signatures[0].size * 0.8).toBeCloseTo(name.y + name.size * 0.8);
+});
+
+test('a container has a large name while it is closed, and a small one while it is open', () => {
+  const tile = tileOf(['Order', 'extends Entity', 240, 200], ['size', ': number', 120, 32]);
+  const partsOf = (write: typeof writeNames) => {
+    const lines = new Lines();
+    const { parts } = write(tile, new Set([1]), lines as unknown as Letters);
+    return parts.map(({ id, from, to, whenOpen }) => {
+      const texts = lines.written.slice(from, to).map(({ text, size }) => `${text} ${Math.round(size)}`);
+      return { id, whenOpen, texts };
+    });
+  };
+  // The other block has no contents, so nothing about it ever changes.
+  expect(partsOf(writeNames)).toEqual([
+    { id: 1, whenOpen: true, texts: ['Order 16'] },
+    { id: 1, whenOpen: false, texts: ['Order 48'] },
+  ]);
+  expect(partsOf(writeSignatures)).toEqual([{ id: 1, whenOpen: true, texts: ['extends Entity 9'] }]);
 });
 
 test('a scope without signatures never has any to read', () => {
