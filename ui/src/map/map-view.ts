@@ -1,4 +1,4 @@
-import { Application, Container, Graphics } from 'pixi.js';
+import { Application, Container, Graphics, Ticker } from 'pixi.js';
 import type { Traced } from '../generated/Traced';
 import { approach, lastInBudget, rankWires } from './budget';
 import { type Area, type Camera, flight, overview, pan, pointAt, zoomAt } from './camera';
@@ -76,6 +76,9 @@ export class MapView {
   #listeners = new AbortController();
 
   static async create(parent: HTMLElement, readCode: ReadCode): Promise<MapView> {
+    // It would ask for a new frame all the time, only to see if there is something to clean up. That
+    // happens after drawing anyway, so `draw` moves it along.
+    Ticker.system.autoStart = false;
     const app = new Application();
     await app.init({
       preference: 'webgl',
@@ -315,6 +318,7 @@ export class MapView {
       }
     }
     this.#drawFrame();
+    Ticker.system.update(now);
     this.#app.render();
     const isCodeMissing = this.#codes.draw(this.#codeOnScreen(), this.#camera, this.screen);
     const isFading = [...open.values()].some((share) => share > 0 && share < 1);
