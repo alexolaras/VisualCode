@@ -1,0 +1,9 @@
+{
+  "name": "servers",
+  "description": "The language servers that the window brings along.",
+  "private": true,
+  "dependencies": {
+    "@vue/content-mapper": "4.0.0-alpha.17",
+    "typescript": "7.1.2"
+  }
+}

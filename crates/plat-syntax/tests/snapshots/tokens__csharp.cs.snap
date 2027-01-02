@@ -1,0 +1,205 @@
+---
+source: crates/plat-syntax/tests/tokens.rs
+expression: describe(file)
+---
+using System;
+kkkkk
+using static Shop.Core.Rounding;
+kkkkk kkkkkk
+using Rule = Shop.Core.Pricing.IPriceRule;
+kkkkk
+
+[assembly: InternalsVisibleTo("Shop.Tests")]
+ kkkkkkkk  ffffffffffffffffff ssssssssssss
+
+namespace Shop.Core.Orders;
+kkkkkkkkk
+
+/// <summary>What a customer wants to buy.</summary>
+ccccccccccccccccccccccccccccccccccccccccccccccccccccc
+/// <remarks>Split over two files.</remarks>
+ccccccccccccccccccccccccccccccccccccccccccccc
+#pragma warning disable CS1591
+ccccccccccccccccccccccccccccccc
+[Table("orders"), Serializable]
+ fffff ssssssss   ffffffffffff
+public partial class Order(int id) : Entity(id), IPriced, Shared.IExport<Order>
+kkkkkk kkkkkkk kkkkk ttttt ttt       tttttt      ttttttt         ttttttt ttttt
+{
+    private readonly List<OrderLine> _lines = new();
+    kkkkkkk kkkkkkkk tttt ttttttttt           kkk
+    public const int Limit = 100;
+    kkkkkk kkkkk ttt         nnn
+
+    public event EventHandler? Changed;
+    kkkkkk kkkkk tttttttttttt
+
+    /// <summary>Open until it is paid.</summary>
+    cccccccccccccccccccccccccccccccccccccccccccccc
+    public OrderState State { get; private set; } = OrderState.Open;
+    kkkkkk tttttttttt         kkk  kkkkkkk kkk
+
+    public decimal Total => _lines.Sum(line => line.Total);
+    kkkkkk ttttttt                 fff
+
+    public Address? ShipTo
+    kkkkkk ttttttt
+    {
+        get => _shipTo ?? Lookup(Id);
+        kkk               ffffff
+        set { _shipTo = value; Changed?.Invoke(this, EventArgs.Empty); }
+        kkk                             ffffff kkkk
+    }
+
+    public Order() : this(0) { }
+    kkkkkk fffff     kkkk n
+
+    ~Order() => Release();
+    f           fffffff
+
+    #region Lines
+    cccccccccccccc
+    public OrderLine this[int index] => _lines[index];
+    kkkkkk ttttttttt kkkk ttt
+
+    public async Task<Result<Receipt>> PayAsync<TGateway>(TGateway gateway, Rule rule, params Coupon[] coupons)
+    kkkkkk kkkkk tttt tttttt ttttttt   ffffffff           tttttttt          tttt       kkkkkk tttttt
+        where TGateway : IGateway, new()
+        kkkkk            tttttttt  kkk
+    {
+        if (State == OrderState.Paid || gateway is Offline)
+        kk                                      kk ttttttt
+        {
+            throw new InvalidOperationException(nameof(State));
+            kkkkk kkk ttttttttttttttttttttttttt
+        }
+
+        var amount = coupons.Aggregate(rule.Apply(Total), (sum, coupon) => coupon.Apply(sum)).Rounded();
+        kkk                  fffffffff      fffff                                 fffff       fffffff
+        var receipt = await gateway.ChargeAsync<Receipt>(amount) as Receipt;
+        kkk           kkkkk         fffffffffff ttttttt          kk ttttttt
+        State = OrderState.Paid;
+        this.Attempts++;
+        kkkk
+        _ = Log(receipt);
+            fff
+        return Result.Ok(receipt! with { Number = Next() });
+        kkkkkk        ff          kkkk            ffff
+
+        static int Next() => Interlocked.Increment(ref _counter);
+        kkkkkk ttt ffff                  fffffffff kkk
+    }
+    #endregion
+    ccccccccccc
+
+    void IPriced.Reprice(IReadOnlyDictionary<string, decimal> prices)
+    tttt ttttttt fffffff ttttttttttttttttttt tttttt  ttttttt
+    {
+        foreach (OrderLine line in _lines)
+        kkkkkkk  ttttttttt      kk
+        {
+            line.Price = prices[line.Sku];
+        }
+
+        (_discount, Note) = (0, null);
+                             n  kkkk
+    }
+
+    public static Order operator +(Order left, OrderLine right) => left.Add(right);
+    kkkkkk kkkkkk ttttt kkkkkkkk f ttttt       ttttttttt                fff
+
+    public static implicit operator int(Order order) => order.Id;
+    kkkkkk kkkkkk kkkkkkkk kkkkkkkk ttt ttttt
+}
+
+public record OrderLine(string Sku, int Count = 1)
+kkkkkk kkkkkk ttttttttt tttttt      ttt         n
+{
+    public decimal Price { get; set; }
+    kkkkkk ttttttt         kkk  kkk
+    public decimal Total => Count * Price;
+    kkkkkk ttttttt
+}
+
+public readonly record struct Address(string City);
+kkkkkk kkkkkkkk kkkkkk kkkkkk ttttttt tttttt
+
+public enum OrderState : byte
+kkkkkk kkkk tttttttttt   tttt
+{
+    [Display(Name = "Open")] Open,
+     fffffff        ssssss
+    Paid = 10,
+           nn
+}
+
+public interface IPriced : IEntity, Shared.IExport
+kkkkkk kkkkkkkkk ttttttt   ttttttt         ttttttt
+{
+    void Reprice(IReadOnlyDictionary<string, decimal> prices);
+    tttt fffffff ttttttttttttttttttt tttttt  ttttttt
+}
+
+/// A type may share its name with others that take another number of type parameters.
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+public class Result
+kkkkkk kkkkk tttttt
+{
+    public static Result<T> Ok<T>(T value) => new Result<T> { Value = value };
+    kkkkkk kkkkkk tttttt t  ff    t           kkk tttttt t
+}
+
+public class Result<T> : Result
+kkkkkk kkkkk tttttt      tttttt
+{
+    public required T Value { get; init; }
+    kkkkkk kkkkkkkk t         kkk  kkkk
+
+    public string Describe(object other) => other switch
+    kkkkkk tttttt ffffffff tttttt                 kkkkkk
+    {
+        Result<int> { Value: > 0 } => "number",
+        tttttt ttt             n      ssssssss
+        OrderLine line => line.Sku,
+        ttttttttt
+        Address => "address",
+        ttttttt    sssssssss
+        _ => $"{Format(other)}",
+             ss ffffff        s
+    };
+}
+
+public delegate Task Handler<in TEvent>(TEvent message);
+kkkkkk kkkkkkkk tttt ttttttt kk         tttttt
+
+public static class OrderExtensions
+kkkkkk kkkkkk kkkkk ttttttttttttttt
+{
+#if DEBUG
+ kk
+    public static void Dump(this Order order) => Console.WriteLine(order);
+    kkkkkk kkkkkk tttt ffff      ttttt                   fffffffff
+#endif
+ kkkkk
+
+    extension(Order order)
+    kkkkkkkkk ttttt
+    {
+        public bool IsPaid() => order.State is OrderState.Paid;
+        kkkkkk tttt ffffff                  kk            tttt
+    }
+}
+
+public partial class Order
+kkkkkk kkkkkkk kkkkk ttttt
+{
+    [Obsolete("Use Total", DiagnosticId = nameof(Total))]
+     ffffffff sssssssssss
+    public bool IsLate(Order other) =>
+    kkkkkk tttt ffffff ttttt
+        other is { State: OrderState.Open, _lines.Count: > Limit } && other._lines.Exists(IsOpen<int>)
+              kk                                                                   ffffff        ttt
+        && Limits.All.TryGetValue(key: other.Id, out var limit) && this.State is OrderState.Paid
+                      fffffffffff                kkk kkk           kkkk       kk            tttt
+        && other?.ShipTo?.City == Shop.Core.Config.City;
+}

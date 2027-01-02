@@ -1,0 +1,43 @@
+---
+source: crates/plat-engine/tests/map.rs
+expression: "outline(&Graph::new(&folder(\"csharp-mini\")))"
+---
+csharp-mini               Workspace             63  typescript:``:
+  App                     Package               10  csharp:App:
+    About                 Type(Class)            4  csharp:App:Shop/App/Pages/About#
+      Title               Field                  1  csharp:App:Shop/App/Pages/About#Title.
+    Program               Type(Class)            3  csharp:App:Program#
+    site.js               Module                 3  typescript:App:wwwroot/js/`site.js`/
+      start               Callable(Function)     1  typescript:App:wwwroot/js/`site.js`/start().
+  Core                    Package               47  csharp:Core:
+    Audit                 Module                 6  csharp:Core:Shop/Audit/
+      AuditedAttribute    Type(Class)            1  csharp:Core:Shop/Audit/AuditedAttribute#
+      Receipt             Type(Class)            4  csharp:Core:Shop/Audit/Receipt#
+        Print             Callable(Method)       1  csharp:Core:Shop/Audit/Receipt#Print().
+      Receipt<>           Type(Class)            1  csharp:Core:Shop/Audit/`Receipt<>`#
+        Value             Field                  1  csharp:Core:Shop/Audit/`Receipt<>`#Value.
+    Pricing               Module                12  csharp:Core:Shop/Pricing/
+      Discount            Type(Class)            4  csharp:Core:Shop/Pricing/Discount#
+        Apply             Callable(Method)       1  csharp:Core:Shop/Pricing/Discount#Apply().
+      IPriceRule          Type(Interface)        4  csharp:Core:Shop/Pricing/IPriceRule#
+        Apply             Callable(Method)       1  csharp:Core:Shop/Pricing/IPriceRule#Apply().
+      Money               Type(Class)            4  csharp:Core:Shop/Pricing/Money#
+        Rounded           Callable(Method)       1  csharp:Core:Shop/Pricing/Money#Rounded().
+    Order                 Type(Class)           24  csharp:Core:Shop/Order#
+      Pay                 Callable(Method)       6  csharp:Core:Shop/Order#Pay().
+      OnPaid              Callable(Method)       2  csharp:Core:Shop/Order#OnPaid().
+      _lines              Field                  1  csharp:Core:Shop/Order#_lines.
+      Id                  Field                  1  csharp:Core:Shop/Order#Id.
+      Order               Callable(Method)       1  csharp:Core:Shop/Order#Order().
+      Add                 Callable(Method)       1  csharp:Core:Shop/Order#Add().
+    OrderLine             Type(Class)            1  csharp:Core:Shop/OrderLine#
+      Sku                 Field                  1  csharp:Core:Shop/OrderLine#Sku.
+      Price               Field                  1  csharp:Core:Shop/OrderLine#Price.
+    Microsoft.Extensions.DependencyInjection Module                 4  csharp:Core:Microsoft/Extensions/DependencyInjection/
+      ShopRegistration    Type(Class)            4  csharp:Core:Microsoft/Extensions/DependencyInjection/ShopRegistration#
+        GetOrder          Callable(Method)       1  csharp:Core:Microsoft/Extensions/DependencyInjection/ShopRegistration#GetOrder().
+  web                     Package                6  typescript:web:
+    main.ts               Module                 3  typescript:web:src/`main.ts`/
+      shown               Value                  1  typescript:web:src/`main.ts`/shown=
+    total.ts              Module                 3  typescript:web:src/`total.ts`/
+      total               Callable(Function)     3  typescript:web:src/`total.ts`/total().

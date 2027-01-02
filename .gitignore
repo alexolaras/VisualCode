@@ -1,0 +1,10 @@
+/target/
+/.corpus/
+node_modules/
+/servers/roslyn/
+dist/
+.vitest/
+/apps/desktop/gen/
+*.snap.new
+*.pending-snap
+.DS_Store

@@ -1,0 +1,45 @@
+---
+source: crates/plat-engine/tests/map.rs
+expression: "list_wires(&folder, &answers)"
+---
+mixed: App -> Core x6
+App: About -> Program x1
+App: Program -> outside x6
+About: Title -> outside x1
+Core: outside -> Pricing x1
+Core: outside -> Order x4
+Core: outside -> OrderLine x1
+Core: Order -> Audit x5
+Core: Order -> Pricing x3
+Core: Order -> OrderLine x3
+Core: Microsoft.Extensions.DependencyInjection -> Order x1
+Audit: outside -> AuditedAttribute x1
+Audit: outside -> Receipt x1
+Audit: outside -> Receipt<> x3
+Audit: Receipt -> Receipt<> x2
+Receipt: outside -> Print x1
+Receipt: Print -> outside x2
+Receipt<>: outside -> Value x1
+Pricing: outside -> Discount x1
+Pricing: outside -> IPriceRule x2
+Pricing: outside -> Money x1
+Pricing: Discount -> IPriceRule x2
+Discount: Apply -> outside x1
+IPriceRule: outside -> Apply x2
+Money: outside -> Rounded x1
+Order: outside -> Pay x1
+Order: outside -> Order x1
+Order: outside -> Add x1
+Order: Pay -> outside x5
+Order: Pay -> OnPaid x1
+Order: Pay -> _lines x1
+Order: OnPaid -> outside x3
+Order: _lines -> outside x1
+Order: Add -> outside x1
+Order: Add -> _lines x1
+OrderLine: outside -> Price x1
+Microsoft.Extensions.DependencyInjection: ShopRegistration -> outside x1
+ShopRegistration: GetOrder -> outside x1
+web: main.ts -> total.ts x2
+main.ts: shown -> outside x1
+total.ts: outside -> total x2

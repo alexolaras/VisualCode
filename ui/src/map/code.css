@@ -1,0 +1,122 @@
+/* Only for the code on the map. It lives in a shadow tree, which `style.css` does not reach. */
+
+:host {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  /* Until someone clicks on some code, the mouse belongs to the map. */
+  pointer-events: none;
+}
+
+/* As large as the block. It hides the name that the canvas shows there, but not the border. */
+.panel {
+  position: absolute;
+  box-sizing: border-box;
+  padding: calc(2 * var(--unit));
+  visibility: hidden;
+  background: var(--color) padding-box;
+  border: 1px solid transparent;
+  border-radius: calc(6 * var(--unit));
+  opacity: 0;
+  transition:
+    opacity 0.12s,
+    visibility 0.12s;
+}
+
+.panel.shown {
+  visibility: visible;
+  opacity: 1;
+  will-change: transform;
+}
+
+.panel.on-top {
+  z-index: 1;
+}
+
+.panel.entered {
+  pointer-events: auto;
+}
+
+.panel .cm-editor {
+  height: 100%;
+  overflow: hidden;
+  background: #0f151e;
+  border-radius: min(4 * var(--unit), 10px);
+  outline: none;
+}
+
+.panel .cm-scroller {
+  overflow: hidden;
+  font:
+    12px / 1.45 ui-monospace,
+    "Cascadia Mono",
+    Consolas,
+    Menlo,
+    monospace;
+  color: #cdd8ea;
+  overscroll-behavior: contain;
+}
+
+.panel.entered .cm-scroller {
+  overflow: auto;
+}
+
+.panel .cm-content {
+  padding: 6px 10px 6px 0;
+}
+
+.panel .cm-line {
+  padding: 0;
+}
+
+.panel .cm-gutters {
+  color: #5d6b83;
+  background: none;
+  border: 0;
+}
+
+.panel .cm-lineNumbers .cm-gutterElement {
+  min-width: 2ch;
+  padding: 0 10px;
+  cursor: pointer;
+}
+
+.panel .cm-lineNumbers .cm-gutterElement:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.file {
+  padding: 2px 0;
+  color: #93a1b8;
+}
+
+.comment {
+  color: #7f8ea6;
+}
+
+.keyword {
+  color: #c79bf0;
+}
+
+.type {
+  color: #7fd1c7;
+}
+
+.function {
+  color: #7db4f0;
+}
+
+.string {
+  color: #a5d18a;
+}
+
+.number {
+  color: #f0b27a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    transition: none;
+  }
+}

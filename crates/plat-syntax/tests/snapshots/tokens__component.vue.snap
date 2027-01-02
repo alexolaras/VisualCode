@@ -1,0 +1,89 @@
+---
+source: crates/plat-syntax/tests/tokens.rs
+expression: describe(file)
+---
+<script lang="ts">
+export interface Row { id: number }
+kkkkkk kkkkkkkkk ttt       tttttt
+export default { inheritAttrs: false }
+kkkkkk kkkkkkk                 kkkkk
+</script>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+kkkkkk                   kkkk sssss
+import BaseTable, { type Column } from './BaseTable.vue'
+kkkkkk              kkkk          kkkk sssssssssssssssss
+import { useRows } from '../composables/useRows'
+kkkkkk             kkkk ssssssssssssssssssssssss
+
+const props = withDefaults(defineProps<{ columns: Column[]; dense?: boolean }>(), { dense: false })
+kkkkk         ffffffffffff fffffffffff            tttttt            ttttttt                kkkkk
+const emit = defineEmits<{ select: [row: Row] }>()
+kkkkk        fffffffffff                 ttt
+
+const { rows, reload } = useRows()
+kkkkk                    fffffff
+const filter = ref('')
+kkkkk          fff ss
+const visible = computed(() => rows.value.filter((row) => matches(row, filter.value)))
+kkkkk           ffffffff                  ffffff          fffffff
+
+function matches(row: Row, text: string): boolean {
+kkkkkkkk fffffff      ttt        tttttt   ttttttt
+  return String(row.id).includes(text)
+  kkkkkk ffffff         ffffffff
+}
+
+const onSelect = (row: Row) => emit('select', row)
+kkkkk ffffffff         ttt     ffff ssssssss
+defineExpose({ reload })
+ffffffffffff
+</script>
+
+<!-- A <Comment> is not a component. -->
+<template>
+ tttttttt
+  <BaseTable
+   ttttttttt
+    v-model:filter="filter"
+    :class="{ dense: props.dense, empty: isEmpty(visible) }"
+                                         fffffff
+    :columns
+    @row-click="onSelect"
+                ffffffff
+    @keydown.enter.prevent="reload(); focusFirst()"
+                            ffffff    ffffffffff
+    @update:page='(page) => goTo(page, "x")'
+                            ffff       sss
+  >
+    <template #header="{ title }">
+     tttttttt
+      <h1 v-if="visible.length > 0 && title" title="Not {{ code }}">{{ formatTitle(title) }}</h1>
+       tt                        n                                     fffffffffff            tt
+      <Menu.Item v-else :[dynamicName]="lookup('a b')" />
+       ttttttttt                        ffffff sssss
+    </template>
+      tttttttt
+    <template v-for="(row, index) in sorted(visible)" :key="row.id">
+     tttttttt                        ffffff
+      <row-view v-if="index < limit()" :row="row as Row" @remove="api.rows.remove" />
+       tttttttt               fffff              kk ttt                    ffffff
+      <p v-else-if="row.id">{{ index < 9 ? pad(index) : index }} rows & more</p>
+       t                               n   fff                                t
+    </template>
+      tttttttt
+    <!-- <Hidden :a="b()" /> -->
+    cccccccccccccccccccccccccccc
+    <svg><linearGradient id="g" /></svg>
+     ttt  tttttttttttttt            ttt
+    <input :value="filter" disabled @input="filter = $event.target.value">
+     ttttt
+  </BaseTable>
+    ttttttttt
+</template>
+  tttttttt
+
+<style scoped>
+.dense > .row { content: "<Fake />"; }
+</style>

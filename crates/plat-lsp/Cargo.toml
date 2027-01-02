@@ -1,0 +1,29 @@
+[package]
+name = "plat-lsp"
+description = "Asks language servers where references point, and joins the answers to declarations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+camino.workspace = true
+dunce.workspace = true
+futures-util.workspace = true
+percent-encoding.workspace = true
+plat-model.workspace = true
+plat-syntax.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+fastrand.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

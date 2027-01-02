@@ -1,0 +1,36 @@
+---
+source: crates/plat-syntax/tests/tokens.rs
+expression: describe(file)
+---
+using Shop;
+kkkkk
+
+// Outside of any type, as in most programs since C# 9.
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+var builder = WebApplication.CreateBuilder(args);
+kkk                          fffffffffffff
+Configure(builder);
+fffffffff
+await builder.Build().RunAsync();
+kkkkk         fffff   ffffffff
+
+static void Configure(WebApplicationBuilder builder)
+kkkkkk tttt fffffffff ttttttttttttttttttttt
+{
+    builder.Services.AddShop(new ShopOptions { Name = "corner" });
+                     fffffff kkk ttttttttttt          ssssssss
+}
+
+public partial class Program
+kkkkkk kkkkkkk kkkkk ttttttt
+{
+    partial void OnStarted();
+    kkkkkkk tttt fffffffff
+}
+
+internal class ShopOptions
+kkkkkkkk kkkkk ttttttttttt
+{
+    public string? Name { get; set; }
+    kkkkkk tttttt         kkk  kkk
+}

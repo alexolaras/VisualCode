@@ -1,0 +1,25 @@
+{
+  "scope": "packages/excalidraw/fonts",
+  "blocks": [
+    {"name":"Cascadia","width":184,"height":56},
+    {"name":"ComicShanns","width":184,"height":56},
+    {"name":"Emoji","width":184,"height":56},
+    {"name":"ExcalidrawFontFace.ts","width":184,"height":72},
+    {"name":"Excalifont","width":184,"height":56},
+    {"name":"FontRegistry.ts","width":184,"height":112},
+    {"name":"Fonts.ts","width":184,"height":184},
+    {"name":"FontsCache.ts","width":184,"height":72},
+    {"name":"Helvetica","width":184,"height":56},
+    {"name":"Liberation","width":184,"height":56},
+    {"name":"Lilita","width":184,"height":56},
+    {"name":"Nunito","width":184,"height":56},
+    {"name":"Virgil","width":184,"height":56},
+    {"name":"Xiaolai","width":184,"height":56},
+    {"name":"google","width":184,"height":56},
+    {"name":"index.ts","width":184,"height":40},
+    {"name":"providerKey.ts","width":184,"height":112},
+    {"name":"resolvers.ts","width":184,"height":96}
+  ],
+  "wires": [[0,6],[1,6],[2,6],[4,6],[5,0],[5,1],[5,2],[5,3],[5,4],[5,6],[5,7],[5,8],[5,9],[5,10],[5,11],[5,12],[5,13],[6,3],[6,5],[6,7],[6,16],[7,5],[7,6],[8,6],[9,6],[10,6],[11,6],[12,6],[13,6],[14,6],[14,16],[14,17],[15,5],[15,6],[15,7],[15,16],[15,17],[17,6],[17,16]],
+  "elk": [[594,59],[594,139],[594,219],[1106,558],[594,299],[260,30],[858,472],[1106,12],[594,376],[594,456],[594,536],[594,616],[594,696],[594,776],[260,953],[12,12],[1106,894],[594,875]]
+}

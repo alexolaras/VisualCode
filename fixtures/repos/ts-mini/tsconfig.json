@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "jsx": "preserve",
+    "strict": true,
+    "allowJs": true,
+    // Stands in for the links that an install would make.
+    "paths": { "@shop/core": ["./packages/core/src/index.ts"] }
+  },
+  "include": ["packages"]
+}

@@ -1,0 +1,55 @@
+---
+source: crates/plat-syntax/tests/tokens.rs
+expression: describe(file)
+---
+import React, { useState } from "react";
+kkkkkk                     kkkk sssssss
+import { Button } from "./Button";
+kkkkkk            kkkk ssssssssss
+import * as Icons from "./icons";
+kkkkkk   kk       kkkk sssssssss
+
+type Props = { title: string; onClose?: () => void };
+kkkk ttttt            tttttt                  tttt
+
+export const Dialog = ({ title, onClose }: Props) => {
+kkkkkk kkkkk ffffff                        ttttt
+  const [open, setOpen] = useState<boolean>(true);
+  kkkkk                   ffffffff ttttttt  kkkk
+  const close = () => {
+  kkkkk
+    setOpen(false);
+            kkkkk
+    onClose?.();
+  };
+  return (
+  kkkkkk
+    <div className="dialog">
+     ttt           ssssssss
+      Some text
+      <Button onClick={close}>{title}</Button>
+       tttttt                          tttttt
+      <Icons.Close size={16} />
+       ttttttttttt       nn
+      <Generic<string> value="x" />
+       ttttttt tttttt        sss
+      <Theme.Provider value={theme}>{items.map(renderItem)}</Theme.Provider>
+       tttttttttttttt                      fff               tttttttttttttt
+      <Menu.Section.Row hidden {...rest}></Menu.Section.Row>
+       tttttttttttttttt                    tttttttttttttttt
+    </div>
+      ttt
+  );
+};
+
+export default function App() {
+kkkkkk kkkkkkk kkkkkkkk fff
+  return <Dialog title="Hi" />;
+  kkkkkk  tttttt       ssss
+}
+
+export const Memo = React.memo(function Inner() {
+kkkkkk kkkkk              ffff kkkkkkkk
+  return <></>;
+  kkkkkk
+});

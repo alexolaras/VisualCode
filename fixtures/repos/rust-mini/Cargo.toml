@@ -1,0 +1,8 @@
+[package]
+name = "rust-mini"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Keeps it apart from the workspace around it.
+[workspace]
