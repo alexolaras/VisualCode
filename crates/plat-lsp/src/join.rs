@@ -1,9 +1,13 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use plat_model::Name;
 use plat_syntax::SourceFile;
 
 use crate::{Location, Place, RelPath};
+
+/// The source files of a workspace. Those that stay the same are shared with earlier versions of it.
+pub type Sources = HashMap<RelPath, Arc<SourceFile>>;
 
 /// Where a reference leads, in terms of what is on the map.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -23,7 +27,7 @@ pub enum Joined {
 /// The location is matched against the extent of declarations, never against
 /// the position of their names. For `run = () => {}`, TypeScript points at the
 /// function on the right, not at the name.
-pub fn join(location: &Location, files: &HashMap<RelPath, SourceFile>) -> Joined {
+pub fn join(location: &Location, files: &Sources) -> Joined {
     let file = match &location.place {
         Place::Inside(file) => file,
         Place::Outside(uri) => return Joined::Outside(uri.clone()),
@@ -59,7 +63,7 @@ mod tests {
         let file = RelPath::new("a.ts");
         let text = "export function first() {}\nexport const second = 2;\n";
         let source = SourceFile::parse(Grammar::TypeScript, text.to_owned());
-        let files = HashMap::from([(file.clone(), source)]);
+        let files = Sources::from([(file.clone(), Arc::new(source))]);
         let target = |start: (u32, u32), end: (u32, u32)| {
             let [start, end] = [start, end].map(|(line, col)| LineCol { line, col });
             join(&Location { place: Place::Inside(file.clone()), start, end }, &files)
@@ -81,7 +85,7 @@ mod tests {
         let [start, end] = [6, 10].map(|col| LineCol { line: 1, col });
         let location = Location { place: Place::Inside(file.clone()), start, end };
         assert_eq!(source.facts.sites[0].span.of(text), "IPriceRule");
-        let files = HashMap::from([(file.clone(), source)]);
+        let files = Sources::from([(file.clone(), Arc::new(source))]);
         assert_eq!(join(&location, &files), Joined::Alias(file, 0));
     }
 }

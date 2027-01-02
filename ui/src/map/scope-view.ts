@@ -220,6 +220,38 @@ export class ScopeView {
     );
   }
 
+  /** Whether there is something to look at, on the screen or not. */
+  get isBuilt(): boolean {
+    return this.#container !== undefined;
+  }
+
+  /**
+   * Goes on with what there is to see of the same scope on an earlier map, as far as it still looks the
+   * same. Writing takes a moment, and while the code changes, nothing should flicker.
+   */
+  takeOver(before: ScopeView) {
+    const container = before.#container;
+    if (!container || before.depth !== this.depth || !haveSameBlocks(before.tile, this.tile)) {
+      return;
+    }
+    before.#container = undefined;
+    this.#container = container;
+    before.traced = [];
+    // The ranks can be others, even if the wires are the same.
+    before.#wires?.geometry.destroy();
+    before.#wires?.destroy();
+    before.#wires = undefined;
+    this.#addWires(container);
+    const isSame = haveSameText(before, this);
+    for (const [index, text] of before.texts.entries()) {
+      if (isSame) {
+        this.texts[index].takeOver(text);
+      } else {
+        text.drop();
+      }
+    }
+  }
+
   hide() {
     if (this.#container) {
       this.#container.visible = false;
@@ -247,13 +279,34 @@ export class ScopeView {
 
   #build(): Container {
     const container = new Container();
-    // Wires go first. If blocks leave no gap, some have to pass behind them.
-    if (this.tile.wires.length > 0) {
-      this.#wires = container.addChild(wireMesh(allStrokes(this.tile, this.ranks), this.#materials));
-    }
     container.addChild(blockMesh(this.tile, this.#materials));
+    this.#addWires(container);
     return container;
   }
+
+  /** Wires go first. If blocks leave no gap, some have to pass behind them. */
+  #addWires(container: Container) {
+    if (this.tile.wires.length > 0) {
+      this.#wires = wireMesh(allStrokes(this.tile, this.ranks), this.#materials);
+      container.addChildAt(this.#wires, 0);
+    }
+  }
+}
+
+const areEqual = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+  a.length === b.length && Array.prototype.every.call(a, (each, index) => each === b[index]);
+
+const haveSameBlocks = (a: Tile, b: Tile) => areEqual(a.rects, b.rects) && areEqual(a.styles, b.styles);
+
+/** Given two scopes with the same blocks. */
+function haveSameText(a: ScopeView, b: ScopeView): boolean {
+  return (
+    areEqual(a.leaves, b.leaves) &&
+    areEqual(a.tile.titles, b.tile.titles) &&
+    areEqual(a.tile.nameEnds, b.tile.nameEnds) &&
+    areEqual(a.tile.signatureEnds, b.tile.signatureEnds) &&
+    areEqual(a.tile.text, b.tile.text)
+  );
 }
 
 /**
@@ -301,6 +354,15 @@ export class Text {
     this.#mesh = squares(sizes.length, attributes, this.materials, this.materials.names);
     this.#mesh.alpha = this.opacity;
     this.scope.add(this.#mesh);
+  }
+
+  /** Goes on with the same text of an earlier scope. The blocks there can have had other ids. */
+  takeOver(before: Text) {
+    this.#mesh = before.#mesh;
+    const ids = before.scope.tile.ids;
+    const after = new Map(Array.from(ids, (id, block) => [id, this.scope.tile.ids[block]]));
+    this.#parts = before.#parts.map((part) => ({ ...part, id: after.get(part.id) ?? part.id }));
+    before.#mesh = undefined;
   }
 
   /** Shows what belongs to open or to closed containers. `openness` has all of them, by their ids. */

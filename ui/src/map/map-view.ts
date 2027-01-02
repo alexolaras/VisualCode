@@ -38,6 +38,13 @@ interface Place {
   block: number;
 }
 
+/** Where the camera flies to: a block, or all of the map. */
+interface Goal {
+  id: number | undefined;
+  /** Whether to go so close that there is nothing else to see. */
+  isInside: boolean;
+}
+
 /** The map: a canvas that draws scopes and lets people move around. */
 export class MapView {
   #app: Application;
@@ -67,6 +74,7 @@ export class MapView {
   #drawn = 0;
   #frame = new Graphics();
   #flight = 0;
+  #goal: Goal | undefined;
   #codes: CodeLayer;
   /** Called with the id of the selected block. Its wires need an answer through `trace`. */
   onSelect: (id: number | undefined) => void = () => {};
@@ -139,6 +147,7 @@ export class MapView {
 
   set camera(camera: Camera) {
     cancelAnimationFrame(this.#flight);
+    this.#goal = undefined;
     this.#camera = camera;
     this.#moved = true;
     this.#schedule();
@@ -152,18 +161,22 @@ export class MapView {
    * Shows these scopes instead of what was there before. Each must come after the one around it.
    *
    * Anyone who has moved the map keeps looking at the same container, even if it is now
-   * somewhere else. Ids may have changed, so it is found by its name.
+   * somewhere else. Ids may have changed, so it is found by its name. If it is gone, the one around it
+   * takes its place.
    */
   show(tiles: readonly Tile[]) {
-    const before = this.#moved ? this.#scopeInTheMiddle() : undefined;
-    const middle = before && this.#pathTo(before.tile.id);
+    const middle = this.#moved ? this.#scopesInTheMiddle().reverse() : [];
+    const places = middle.map((scope) => ({ scope, path: this.#pathTo(scope.tile.id) }));
     const selected = this.#selected && this.#pathTo(idOf(this.#selected));
     const withCode = new Map(this.#codes.ids.map((id) => [id, this.#pathTo(id)]));
     const open = [...this.#open].filter(([, share]) => isMostlyOpen(share)).map(([id]) => this.#pathTo(id));
+    const earlier = [...this.#scopes.values()].map((scope) => ({
+      scope,
+      path: scope.isBuilt ? this.#pathTo(scope.tile.id) : undefined,
+    }));
+    const goal = this.#goal;
+    const wayThere = goal?.id === undefined ? undefined : this.#pathTo(goal.id);
     this.#selected = undefined;
-    for (const scope of this.#scopes.values()) {
-      scope.destroy();
-    }
     this.#scopes.clear();
     this.#shown.clear();
     this.#open.clear();
@@ -178,6 +191,16 @@ export class MapView {
         throw new Error(`scope ${tile.id} arrived before scope ${tile.parent}, which contains it`);
       }
       this.#scopes.set(tile.id, new ScopeView(tile, ranks[index], around, this.#materials));
+    }
+    for (const { scope, path } of earlier) {
+      const id = path && this.#follow(path);
+      const now = id === undefined ? undefined : this.#scopes.get(id);
+      now?.takeOver(scope);
+      for (const text of now?.texts.filter((text) => text.isBuilt) ?? []) {
+        this.#texts.add(text);
+      }
+      // Whatever is left of it.
+      scope.destroy();
     }
     // Close enough to read the code of the smallest blocks.
     this.#maxZoom = CLOSEST / Math.min(1, ...tiles.map(({ id }) => this.#scopes.get(id)?.scale ?? 1));
@@ -195,12 +218,20 @@ export class MapView {
       const id = this.#follow(selected);
       this.#select(id === undefined ? undefined : this.#find(id));
     }
-    const id = middle && this.#follow(middle);
-    const after = id === undefined ? undefined : this.#scopes.get(id);
-    if (before && after) {
-      this.camera = sameView(this.#camera, before, after);
+    const views = places.flatMap(({ scope, path }) => {
+      const id = this.#follow(path);
+      const after = id === undefined ? undefined : this.#scopes.get(id);
+      return after ? [sameView(this.#camera, scope, after)] : [];
+    });
+    if (views.length > 0) {
+      this.camera = views[0];
     } else {
       this.showAll();
+    }
+    const destination = wayThere && this.#follow(wayThere);
+    if (goal && views.length > 0 && (!wayThere || destination !== undefined)) {
+      // Nobody who is on the way somewhere wants to stop halfway.
+      this.#flyTo({ ...goal, id: destination });
     }
   }
 
@@ -239,7 +270,7 @@ export class MapView {
     const place = this.#find(id);
     if (place) {
       this.#select(place);
-      this.#flyTo(this.#closeUp(place));
+      this.#flyTo({ id, isInside: false });
     }
   }
 
@@ -249,7 +280,7 @@ export class MapView {
     if (place) {
       this.#select(place);
       this.#codes.open(id);
-      this.#flyTo(this.#closeUp(place, true));
+      this.#flyTo({ id, isInside: true });
     }
   }
 
@@ -377,7 +408,12 @@ export class MapView {
   }
 
   /** Moves the camera somewhere else in a way that people can follow. */
-  #flyTo(target: Camera) {
+  #flyTo(goal: Goal) {
+    const place = goal.id === undefined ? undefined : this.#find(goal.id);
+    const [root] = this.#scopes.values();
+    const target = place
+      ? this.#closeUp(place, goal.isInside)
+      : overview({ x: 0, y: 0, ...sizeOf(root) }, this.screen);
     const { cameraAt, length } = flight(this.#camera, target, this.screen);
     const duration = Math.min(FLIGHT.most, FLIGHT.least + FLIGHT.more * length);
     const started = performance.now();
@@ -386,6 +422,7 @@ export class MapView {
       const progress = calm ? 1 : Math.min(1, (performance.now() - started) / duration);
       this.camera = progress === 1 ? target : cameraAt(progress * progress * (3 - 2 * progress));
       if (progress < 1) {
+        this.#goal = goal;
         this.#flight = requestAnimationFrame(step);
       }
     };
@@ -474,13 +511,14 @@ export class MapView {
     }
   }
 
-  /** The innermost open scope at the center of the screen. */
-  #scopeInTheMiddle(): ScopeView | undefined {
+  /** The open scopes at the center of the screen, the outermost first. */
+  #scopesInTheMiddle(): ScopeView[] {
     const { x, y } = this.#camera;
-    let [found] = this.#scopes.values();
-    for (let next = found; next; ) {
-      found = next;
-      next = found.inside.find((scope) => this.#shown.has(scope) && scope.contains(x, y)) as ScopeView;
+    const found: ScopeView[] = [];
+    let [next]: (ScopeView | undefined)[] = [...this.#scopes.values()];
+    while (next) {
+      found.push(next);
+      next = next.inside.find((scope) => this.#shown.has(scope) && scope.contains(x, y));
     }
     return found;
   }
@@ -529,13 +567,12 @@ export class MapView {
           return;
         }
         const place = this.#blockAt(...placeOf(event));
-        const [root] = this.#scopes.values();
         if (!place) {
-          this.#flyTo(overview({ x: 0, y: 0, ...sizeOf(root) }, this.screen));
+          this.#flyTo({ id: undefined, isInside: false });
         } else if (place.scope.leaves.includes(place.block)) {
           this.read(idOf(place));
         } else {
-          this.#flyTo(this.#closeUp(place, true));
+          this.#flyTo({ id: idOf(place), isInside: true });
         }
       },
       { signal },

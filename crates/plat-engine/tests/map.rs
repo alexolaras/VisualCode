@@ -3,31 +3,25 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use camino::Utf8PathBuf;
 use plat_engine::{
-    Answers, Folder, Graph, Health, LanguageServer, Links, Map, Places, Progress, Wires,
-    references, resolve, scene, wires,
+    Answers, Folder, Graph, Health, Links, Map, Places, Progress, Sessions, Wires, references,
+    resolve, scene, wires,
 };
-use plat_langs::{roslyn_program, typescript_program};
-use plat_lsp::{RelPath, ServerSpec};
+use plat_lsp::RelPath;
 use plat_model::{LangId, NodeId, RefKind, Tile};
 use plat_store::{Saved, Store};
 
-fn manifest(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)
-}
+use common::{copy_folder, manifest, read, server, write};
 
 fn folder(name: &str) -> Folder {
     read(&manifest("fixtures/repos").join(name))
-}
-
-fn read(path: &Path) -> Folder {
-    Folder::read(path, &[LangId::TypeScript, LangId::CSharp]).unwrap()
 }
 
 /// A copy of `csharp-mini`, because loading its projects leaves files behind.
@@ -36,36 +30,6 @@ fn copy(name: &str) -> Folder {
     let _ = fs::remove_dir_all(&copy);
     copy_folder(&manifest("fixtures/repos/csharp-mini"), &copy);
     read(&copy)
-}
-
-fn copy_folder(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_folder(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), &target).unwrap();
-        }
-    }
-}
-
-/// How to run a server that `cargo xtask servers` has installed.
-fn spec(lang: LangId) -> ServerSpec {
-    let servers = manifest("servers").canonicalize().unwrap();
-    // Windows marks canonical paths with `\\?\`, which not every program understands.
-    let servers = servers.to_str().unwrap().trim_start_matches(r"\\?\");
-    let servers = Utf8PathBuf::from(servers);
-    let program = match lang {
-        LangId::CSharp => roslyn_program(&servers.join("roslyn")),
-        _ => typescript_program(&servers.join("node_modules")),
-    };
-    plat_langs::server(lang, program.into())
-}
-
-fn server(lang: LangId) -> LanguageServer {
-    LanguageServer { lang, spec: spec(lang), mapper: None }
 }
 
 /// Every block below its container, with how many lines it has and what else its key says.
@@ -178,7 +142,7 @@ async fn wires_connect_blocks_of_the_same_scope() {
 /// What the members in some files implement or override, as `member -> base`.
 async fn overrides(folder: Folder, lang: LangId, within: &str) -> Vec<String> {
     let map = Map::new(folder, vec![server(lang)], &Saved::default());
-    let map = map.with_answers(&map.search(&[lang], |_| {}).await);
+    let map = map.with_answers(&map.search(&Sessions::default(), &[lang], |_| {}).await);
     let graph = map.graph();
     let name = |id: NodeId| {
         format!("{}.{}", graph.node(graph.container(id).unwrap()).name, graph.node(id).name)
@@ -242,7 +206,8 @@ async fn a_saved_map_is_as_good_as_a_new_one() {
         Map::new(read(root.as_std_path()), servers.to_vec(), saved)
     };
     let search = async |map: Map| {
-        let map = map.with_answers(&map.search(&map.outdated(), |_| {}).await);
+        let map =
+            map.with_answers(&map.search(&Sessions::default(), &map.outdated(), |_| {}).await);
         assert_eq!(map.outdated(), []);
         map
     };
@@ -276,18 +241,6 @@ async fn a_saved_map_is_as_good_as_a_new_one() {
     assert_eq!(wires(&kept), wires(&fresh));
     assert_ne!(wires(&kept), wires(&first));
     assert_eq!(kept.health(), fresh.health());
-}
-
-/// A folder with these files, next to those of other tests.
-fn write(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&root);
-    for (file, text) in files {
-        let path = root.join(file);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-    root
 }
 
 const STRICT: &str =
@@ -397,7 +350,8 @@ async fn does_not_warn_about_imports_that_are_fine() {
 /// What the blocks without others in them use, as `block -> other`.
 async fn uses(folder: Folder) -> Vec<String> {
     let map = Map::new(folder, vec![server(LangId::TypeScript)], &Saved::default());
-    let map = map.with_answers(&map.search(&[LangId::TypeScript], |_| {}).await);
+    let map =
+        map.with_answers(&map.search(&Sessions::default(), &[LangId::TypeScript], |_| {}).await);
     let graph = map.graph();
     let key = |id: NodeId| {
         let key = graph.node(id).key.to_string().replace('`', "");
@@ -738,7 +692,8 @@ async fn wires_stay_when_somebody_deletes_the_packages() {
     let open = || Map::new(read(&root), vec![server(LangId::TypeScript)], &store.load().unwrap());
     let search = async || {
         let map = open();
-        let map = map.with_answers(&map.search(&map.outdated(), |_| {}).await);
+        let map =
+            map.with_answers(&map.search(&Sessions::default(), &map.outdated(), |_| {}).await);
         store.save(&map.saved()).unwrap();
         map
     };

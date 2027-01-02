@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plat_lsp::{
-    Answer, Batch, Change, Client, Failure, Limits, Location, Place, Readiness, RelPath, Settings,
-    StartError, Workspace,
+    Answer, Batch, Change, Client, Event, Failure, Limits, Location, Place, Readiness, RelPath,
+    Settings, StartError, Workspace,
 };
 use plat_model::{H128, LineCol};
 use serde_json::{Value, json};
@@ -164,6 +164,15 @@ async fn fake_server(stream: DuplexStream, script: Script) -> Seen {
                             }
                         };
                         running.push((Instant::now() + Duration::from_micros(rng.u64(..2000)), reply));
+                    }
+                    Some("workspace/didChangeWatchedFiles") => {
+                        if !running.is_empty() {
+                            seen.broken_rules.push("files on the disk changed during queries".into());
+                        }
+                        for change in message["params"]["changes"].as_array().unwrap() {
+                            let (_, file) = change["uri"].as_str().unwrap().rsplit_once('/').unwrap();
+                            seen.told.push(format!("{file} {}", change["type"]));
+                        }
                     }
                     Some("$/cancelRequest") => seen.cancelled += 1,
                     Some(_) => {}
@@ -459,6 +468,28 @@ async fn says_nothing_about_a_text_that_is_known() {
     drop(client);
     let expected = ["Open", "Close", "Open", "Change", "Change", "Close"];
     assert_eq!(finish(server).await.told, expected);
+}
+
+#[tokio::test]
+async fn hears_what_happens_on_the_disk() {
+    let (client, server) = connect(Script::default(), Limits::default()).await;
+    let [a, b, c] = ["a.rs", "b.rs", "c.rs"].map(RelPath::new);
+    client.sync([text(&a, "5"), Change::Disk { file: b.clone(), text: "5".into() }]).await;
+    client.notice([]).await;
+    client.notice([(&a, Event::Changed), (&b, Event::Deleted), (&c, Event::Created)]).await;
+    // It goes on with the text that it has until it gets another one.
+    assert_eq!(client.definitions(&batch(&a, "5")).await.unwrap(), [truth("5")]);
+    client.sync([&a, &b].map(|file| Change::Gone { file: file.clone() })).await;
+    for file in [&a, &b] {
+        assert!(client.definitions(&batch(file, "5")).await.is_err(), "nobody knows it any more");
+    }
+    // It can come back.
+    client.sync([text(&a, "6")]).await;
+    assert_eq!(client.definitions(&batch(&a, "6")).await.unwrap(), [truth("6")]);
+    drop(client);
+    let seen = finish(server).await;
+    assert_eq!(seen.told, ["Open", "a.rs 2", "b.rs 3", "c.rs 1", "Close", "Open"]);
+    assert_eq!(seen.broken_rules, [""; 0]);
 }
 
 #[tokio::test]

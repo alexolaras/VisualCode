@@ -1,10 +1,12 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
+use plat_lsp::RelPath;
 use plat_model::{H128, LangId, NodeId, Tile};
 use plat_store::Saved;
 
 use crate::code::{Excerpt, Position, code, positions};
+use crate::doubts::Doubts;
 use crate::find::{Found, Names};
 use crate::groups::{self, is_outgrown};
 use crate::relations::{Relations, relations};
@@ -12,8 +14,8 @@ use crate::scene::untidy;
 use crate::setup::setup;
 use crate::trace::trace;
 use crate::{
-    Answers, Folder, Graph, Health, LanguageServer, Links, Places, Progress, Reference, Traced,
-    references, resolve, scene, wires,
+    Answers, Folder, Graph, Health, LanguageServer, Links, Places, Progress, Reference, Sessions,
+    Traced, references, scene, wires,
 };
 
 /// The map of a folder, with the wires that are known so far and a place for every block.
@@ -33,7 +35,7 @@ pub struct Map {
 
 /// What does not change as long as nobody reads the folder again.
 struct Code {
-    folder: Folder,
+    folder: Arc<Folder>,
     servers: Vec<LanguageServer>,
     /// What each server would find now. See [`setup`].
     setups: BTreeMap<LangId, H128>,
@@ -42,8 +44,32 @@ struct Code {
 impl Map {
     /// `servers` are those for the languages in the folder. None of them is started yet.
     pub fn new(folder: Folder, servers: Vec<LanguageServer>, saved: &Saved) -> Map {
-        let setups = servers.iter().map(|server| (server.lang, setup(&folder, server))).collect();
-        Map::recall(Arc::new(Code { folder, servers, setups }), saved, &Links::default())
+        let code = Code::new(Arc::new(folder), servers);
+        Map::recall(Arc::new(code), saved, &Links::default())
+    }
+
+    /// The same map after something in the folder has changed, and the references that may lead
+    /// somewhere else now. `None` if that makes no difference to the map.
+    ///
+    /// All blocks are right at once, and nothing that was there moves. Wires stay as far as they
+    /// most likely still hold.
+    pub(crate) fn updated(
+        &self,
+        folder: Arc<Folder>,
+        servers: Vec<LanguageServer>,
+    ) -> Option<(Map, Doubts)> {
+        let code = Code::new(folder, servers);
+        if code.setups == self.code.setups && code.folder.has_same_files(self.folder()) {
+            return None;
+        }
+        let blocks = self.places.saved(&self.graph);
+        let saved = Saved { blocks, ..Saved::default() };
+        let (graph, nodes) = groups::recall(Graph::new(&code.folder), &saved);
+        let links = self.links.followed(self.folder(), &code.folder, &nodes);
+        let places = Places::recall(&saved, &graph, &nodes);
+        let doubts = Doubts::new(self.folder(), &self.graph, &self.links, &code.folder);
+        let map = Map::draw(Arc::new(code), Arc::new(graph), Arc::new(links), places).settled();
+        Some((map, doubts))
     }
 
     /// `before` has what is not saved about earlier searches.
@@ -60,12 +86,18 @@ impl Map {
         Map { tiles, code, graph, links, references, places, names: OnceLock::new() }
     }
 
-    pub fn folder(&self) -> &Folder {
+    pub fn folder(&self) -> &Arc<Folder> {
         &self.code.folder
     }
 
     pub fn graph(&self) -> &Graph {
         &self.graph
+    }
+
+    /// What is known about where the references in the code lead, without those that stay inside of
+    /// a block. In an order that does not vary.
+    pub fn references(&self) -> &[Reference] {
+        &self.references
     }
 
     /// The languages that can be searched.
@@ -123,13 +155,62 @@ impl Map {
         setups.get(&lang).is_none_or(|setup| self.links.is_complete(folder, lang, *setup))
     }
 
-    /// Asks the servers for some languages where all references lead.
+    /// Whether nobody has ever tried to search some of the languages.
+    pub(crate) fn is_new(&self) -> bool {
+        self.code.setups.keys().any(|&lang| !self.links.was_searched(lang))
+    }
+
+    /// Whether two maps show the same version of the folder, so that answers about one are also
+    /// right for the other.
+    pub(crate) fn has_same_code(&self, other: &Map) -> bool {
+        Arc::ptr_eq(&self.code, &other.code)
+    }
+
+    /// Whether two maps depend on the same things besides the source files, such as the packages
+    /// that are installed.
+    pub(crate) fn has_same_setups(&self, other: &Map) -> bool {
+        self.code.setups == other.code.setups
+    }
+
+    /// Asks the servers for some languages where all references lead. Those in `sessions` are used
+    /// if they run already.
     ///
     /// Servers may run code from the folder, so the user must have agreed to that.
-    pub async fn search(&self, langs: &[LangId], progress: impl Fn(Progress) + Sync) -> Answers {
-        let servers = self.code.servers.iter().filter(|server| langs.contains(&server.lang));
-        let servers: Vec<LanguageServer> = servers.cloned().collect();
-        resolve(self.folder(), &servers, progress).await
+    pub async fn search(
+        &self,
+        sessions: &Sessions,
+        langs: &[LangId],
+        progress: impl Fn(Progress) + Sync,
+    ) -> Answers {
+        let servers = self.servers().filter(|(server, _)| langs.contains(&server.lang));
+        let servers: Vec<_> = servers.collect();
+        let answers = sessions.ask(self.folder(), &servers, None, progress).await;
+        answers.with_overrides(&self.folder().sources, |_, _| vec![])
+    }
+
+    /// The same for the references in some files.
+    pub(crate) async fn look_up(&self, sessions: &Sessions, files: &BTreeSet<RelPath>) -> Answers {
+        let servers: Vec<_> = self.servers().collect();
+        let answers = sessions.ask(self.folder(), &servers, Some(files), |_| {}).await;
+        let mut origins: HashMap<NodeId, Vec<(&RelPath, u32)>> = HashMap::new();
+        for (id, file, decl) in self.graph.origins() {
+            origins.entry(id).or_default().extend(decl.map(|decl| (file, decl)));
+        }
+        answers.with_overrides(&self.folder().sources, |file, site| {
+            let targets = self.links.targets(file, site as u32).iter();
+            targets.flat_map(|(_, to)| origins.get(to).cloned().unwrap_or_default()).collect()
+        })
+    }
+
+    fn servers(&self) -> impl Iterator<Item = (&LanguageServer, H128)> {
+        let Code { servers, setups, .. } = &*self.code;
+        servers.iter().map(|server| (server, setups[&server.lang]))
+    }
+
+    /// The same map with answers about some files.
+    pub(crate) fn amended(&self, answers: &Answers) -> Map {
+        let links = Arc::new(self.links.amended(self.folder(), &self.graph, answers));
+        Map::draw(self.code.clone(), self.graph.clone(), links, self.places.clone())
     }
 
     /// The same map with what a search has found.
@@ -141,11 +222,24 @@ impl Map {
 
     /// Blocks stay where they are from now on. Without its wires, nobody knows a good place for a
     /// new block, so those have to wait until their language has been searched.
-    fn settled(mut self) -> Map {
+    fn settled(self) -> Map {
         let complete = HashMap::from(LangId::ALL.map(|lang| (lang, self.is_complete(lang))));
         let is_final = |id| complete[&self.graph.node(id).key.lang];
-        self.places = self.places.renewed(&self.tiles, is_final);
-        self
+        let places = self.places.renewed(&self.tiles, is_final);
+        Map { places, ..self }
+    }
+
+    /// The same, although not all files have been looked up since the last change. That is enough to
+    /// know the wires of a new block.
+    pub(crate) fn settled_for_now(self) -> Map {
+        let is_looked_up = |lang| {
+            let mut files = self.folder().sources_in(lang);
+            self.links.is_known(lang) && files.all(|(file, _)| self.links.has_file(file))
+        };
+        let is_final = HashMap::from(LangId::ALL.map(|lang| (lang, is_looked_up(lang))));
+        let is_final = |id| is_final[&self.graph.node(id).key.lang];
+        let places = self.places.renewed(&self.tiles, is_final);
+        Map { places, ..self }
     }
 
     /// The containers that have become hard to read, because blocks kept their places while the
@@ -175,14 +269,21 @@ impl Map {
     }
 }
 
+impl Code {
+    fn new(folder: Arc<Folder>, servers: Vec<LanguageServer>) -> Code {
+        let setups = servers.iter().map(|server| (server.lang, setup(&folder, server))).collect();
+        Code { folder, servers, setups }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use plat_lsp::RelPath;
     use plat_model::{NodeKind, TileWire};
     use plat_store::Store;
+    use proptest::prelude::*;
 
     use super::*;
     use crate::Relation;
@@ -507,6 +608,186 @@ mod tests {
         assert_eq!(kept.outdated(), []);
         assert_eq!(wires(&kept), wires(&fresh));
         assert_eq!(kept.health(), fresh.health());
+    }
+
+    impl Project {
+        /// What a running map does first after something has changed.
+        fn follow(&self, map: &Map) -> Option<(Map, Doubts)> {
+            let folder = Arc::new(map.folder().read_again().unwrap());
+            map.updated(folder, map.code.servers.clone())
+        }
+    }
+
+    /// Looks up the files in doubt, as far as names are enough for that.
+    fn look_up(map: &Map, doubts: &Doubts) -> Map {
+        let langs: Vec<LangId> = map.langs();
+        let mut answers = Answers::by_name(map.folder(), &langs);
+        answers
+            .by_file
+            .retain(|file, _| doubts.changed.contains(file) || doubts.users.contains(file));
+        map.amended(&answers).settled_for_now()
+    }
+
+    fn keys(map: &Map) -> BTreeMap<String, u32> {
+        let node = |id| map.graph.node(id);
+        map.graph.ids().map(|id| (node(id).key.to_string(), node(id).lines)).collect()
+    }
+
+    #[test]
+    fn a_map_follows_its_folder() {
+        let project = Project::new("follow", TS, &SHOP);
+        let first = project.search(&project.open());
+        assert!(project.follow(&first).is_none(), "nothing has happened");
+        project.write("README.md", "Hello");
+        assert!(project.follow(&first).is_none(), "nothing of interest");
+
+        // A new function in the middle of a call. Whatever is around it still holds.
+        project.write(
+            "total.ts",
+            "function total() { return tax() + price(); }\nfunction print() {}\nfunction tax() {}",
+        );
+        let (map, doubts) = project.follow(&first).unwrap();
+        assert_eq!(map.outdated(), TS);
+        assert_eq!(wires(&map), wires(&first));
+        assert_eq!(keys(&map).len(), keys(&first).len() + 1);
+        assert_eq!(doubts.changed, BTreeSet::from([RelPath::new("total.ts")]));
+        // It calls `total`, which is different now.
+        assert_eq!(doubts.users, BTreeSet::from([RelPath::new("main.ts")]));
+        let map = look_up(&map, &doubts);
+        let (before, after) = (positions(&first), positions(&map));
+        for (key, at) in &before {
+            assert_eq!(after.get(key), Some(at), "{key} has moved");
+        }
+        assert_eq!(wires(&map).len(), wires(&first).len() + 1, "{:?}", wires(&map));
+        assert_eq!(map.outdated(), TS, "nobody has looked at the other files");
+        let saved = map.saved().blocks;
+        let tax = saved.iter().find(|block| block.key.contains("tax")).unwrap();
+        assert!(tax.place.is_some(), "more wires will not move it");
+        // What is new stays where it is once that is done.
+        let settled = map.with_answers(&Answers::by_name(map.folder(), TS));
+        assert_eq!(settled.outdated(), []);
+        assert_eq!(settled.tiles, map.tiles);
+        // And when the program starts again.
+        assert_eq!(project.map(&settled.saved()).tiles, map.tiles);
+    }
+
+    #[test]
+    fn formatting_changes_nothing_on_the_map() {
+        let project = Project::new("format", TS, &SHOP);
+        let first = project.search(&project.open());
+        project.write(
+            "main.ts",
+            "// The start.\n\nfunction main() { total(); // Why.\n print(  ) ; }",
+        );
+        let (map, doubts) = project.follow(&first).unwrap();
+        assert_eq!(doubts, Doubts::default());
+        assert_eq!(map.outdated(), []);
+        assert_eq!((wires(&map), map.health()), (wires(&first), first.health()));
+        assert_eq!(positions(&map), positions(&first));
+        let main = map.find("main", 1).blocks[0];
+        assert_eq!(map.positions(main)[0].line, 3, "but it is somewhere else in the file");
+    }
+
+    #[test]
+    fn a_new_search_is_needed_if_more_than_the_code_has_changed() {
+        let project = Project::new("more", TS, &SHOP);
+        let first = project.search(&project.open());
+        project.write("node_modules/react/package.json", "{}");
+        let (map, doubts) = project.follow(&first).unwrap();
+        assert_eq!((map.outdated(), doubts), (TS.to_vec(), Doubts::default()));
+        assert_eq!(map.tiles, first.tiles);
+        project.remove("price.ts");
+        let (map, doubts) = project.follow(&map).unwrap();
+        assert_eq!(doubts.changed, BTreeSet::new());
+        assert_eq!(doubts.users, BTreeSet::from([RelPath::new("total.ts")]));
+        assert_eq!(wires(&look_up(&map, &doubts)).len(), 1);
+
+        // Nothing leads to this one. But what it was in the way of may come to light.
+        project.remove("main.ts");
+        let (map, doubts) = project.follow(&first).unwrap();
+        assert_eq!((map.outdated(), doubts.changed), (TS.to_vec(), BTreeSet::new()));
+        // Likewise, this one may take the place of another.
+        project.write("more.ts", "");
+        let (map, doubts) = project.follow(&project.search(&map)).unwrap();
+        assert_eq!(look_up(&map, &doubts).outdated(), TS);
+    }
+
+    /// Something that happens to one of a few files.
+    #[derive(Clone, Debug)]
+    enum Edit {
+        /// Now it has functions with these numbers, each with calls of some others.
+        Write(Vec<(u8, Vec<u8>)>),
+        /// The same code with a comment in front of it.
+        Comment,
+        Remove,
+    }
+
+    fn edits() -> impl Strategy<Value = Vec<(u8, Edit)>> {
+        let calls = prop::collection::vec(0..12u8, 0..4);
+        let code = prop::collection::btree_map(0..12u8, calls, 0..5);
+        let edit = prop_oneof![
+            6 => code.prop_map(|code| Edit::Write(code.into_iter().collect())),
+            1 => Just(Edit::Comment),
+            2 => Just(Edit::Remove),
+        ];
+        prop::collection::vec((0..6u8, edit), 1..12)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        /// The rule that all of this depends on.
+        #[test]
+        fn after_any_changes_a_map_is_as_good_as_a_new_one(edits in edits(), which: u64) {
+            let project = Project::new(&format!("any-{which}"), TS, &SHOP);
+            let mut map = project.search(&project.open());
+            let mut doubts = Doubts::default();
+            for (step, (file, edit)) in edits.into_iter().enumerate() {
+                // Folders come and go as well.
+                let file = format!("{}f{file}.ts", ["", "a/", "b/c/"][usize::from(file) % 3]);
+                let path = project.home.join("code").join(&file);
+                match edit {
+                    Edit::Write(functions) => {
+                        let function = |(name, calls): &(u8, Vec<u8>)| {
+                            let calls: String = calls.iter().map(|it| format!("n{it}(); ")).collect();
+                            format!("function n{name}() {{ {calls}}}\n")
+                        };
+                        project.write(&file, &functions.iter().map(function).collect::<String>());
+                    }
+                    Edit::Comment => {
+                        let text = fs::read_to_string(&path).unwrap_or_default();
+                        project.write(&file, &format!("// More.\n{text}"));
+                    }
+                    Edit::Remove => drop(fs::remove_file(&path)),
+                }
+                if let Some((updated, more)) = project.follow(&map) {
+                    doubts.extend(more);
+                    map = updated;
+                }
+                let fresh = project.map(&Saved::default());
+                prop_assert_eq!(keys(&map), keys(&fresh));
+                // Now and then, the next change comes before anyone has looked anything up.
+                if step % 3 == 2 {
+                    continue;
+                }
+                let answers = Answers::by_name(map.folder(), TS);
+                let fresh = fresh.with_answers(&answers);
+                let quick = look_up(&map, &doubts);
+                prop_assert_eq!(wires(&quick), wires(&fresh));
+                if step % 2 == 0 {
+                    map = quick;
+                    doubts = Doubts::default();
+                    continue;
+                }
+                let settled = map.with_answers(&answers);
+                prop_assert_eq!(settled.outdated(), []);
+                prop_assert_eq!(wires(&settled), wires(&fresh));
+                prop_assert_eq!(settled.health(), fresh.health());
+                prop_assert_eq!(&project.map(&settled.saved()).tiles, &settled.tiles);
+                map = settled;
+                doubts = Doubts::default();
+            }
+        }
     }
 
     #[test]

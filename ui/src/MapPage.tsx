@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkFrames } from './frame-check';
+import type { News } from './generated/News';
 import type { Opened } from './generated/Opened';
 import type { Position } from './generated/Position';
-import type { Search } from './generated/Search';
-import type { Settled } from './generated/Settled';
 import {
-  countUntidy,
-  drawWires,
   finishFrameCheck,
   openFolder,
   openInEditor,
   readCode,
+  refresh,
   tidyUp,
   trace,
   trustFolder,
@@ -19,6 +17,9 @@ import {
 import { MapView } from './map/map-view';
 import { countBlocks, countWires, type Tile } from './map/tile';
 import { Sidebar } from './Sidebar';
+
+/** Usually, wires follow the code so quickly that there is nothing to say about it. In milliseconds. */
+const PATIENCE = 1000;
 
 interface Props {
   folder: string;
@@ -31,20 +32,17 @@ interface Props {
 export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<MapView>(undefined);
-  const [opened, setOpened] = useState<Opened & { blocks: number; wires: number }>();
-  const [search, setSearch] = useState<Search>();
-  const [settled, setSettled] = useState<Settled>();
+  const [opened, setOpened] = useState<Opened>();
+  const [news, setNews] = useState<News>();
+  /** How many blocks and wires there are on the map. */
+  const [size, setSize] = useState({ blocks: 0, wires: 0 });
+  const [trusted, setTrusted] = useState(false);
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [selected, setSelected] = useState<number>();
-  const [version, setVersion] = useState(0);
-  const [untidy, setUntidy] = useState(0);
-  const [tidied, setTidied] = useState(false);
+  /** Whether it takes longer than usual to look up what has changed. */
+  const [late, setLate] = useState(false);
 
-  const show = useCallback((tiles: readonly Tile[]) => {
-    view.current?.show(tiles);
-    setVersion((version) => version + 1);
-  }, []);
   const fail = useCallback((error: unknown) => setProblem(String(error)), []);
   const open = useCallback(
     (position: Position, editor?: string) => {
@@ -54,68 +52,50 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
     [fail],
   );
 
-  /** Has language servers look at everything, or only at what may have changed. */
-  const findWires = useCallback(
-    async (everything = false) => {
-      setAsking(false);
-      setSearch({ done: 0, of: 0 });
-      try {
-        const found = await drawWires(everything, setSearch);
-        if (found) {
-          show(found.tiles);
-          setSettled(found.settled);
-        }
-      } finally {
-        setSearch(undefined);
-      }
-    },
-    [show],
-  );
-
-  /** Reads the folder and shows its map, first the way it is known and then with all wires. */
-  const load = useCallback(
-    async (map: MapView, again = false) => {
-      setSettled(undefined);
-      setProblem(undefined);
-      const { opened, tiles } = await openFolder(folder);
-      if (view.current !== map) {
-        return;
-      }
-      show(tiles);
-      const sum = (count: (tile: Tile) => number) => tiles.reduce((sum, tile) => sum + count(tile), 0);
-      setOpened({
-        ...opened,
-        blocks: sum(countBlocks),
-        wires: sum(countWires),
-      });
-      map.draw();
-      const shown = performance.now();
-      if (opened.settled && !again) {
-        setSettled(opened.settled);
-      } else if (opened.files > 0 && opened.trusted) {
-        await findWires(again);
-      } else {
-        setAsking(opened.files > 0);
-      }
-      return shown;
-    },
-    [folder, findWires, show],
-  );
-
   useEffect(() => {
     let closed = false;
+    const read = async (ids: number[]) => {
+      try {
+        return await readCode(ids);
+      } catch (error) {
+        fail(error);
+        return ids.map(() => []);
+      }
+    };
+    /** Shows the map from now on, and waits until it has all wires for the first time. */
+    const follow = (map: MapView) =>
+      new Promise<{ shown: number }>((resolve, reject) => {
+        let shown = 0;
+        const tell = (news: News, tiles: Tile[] | undefined) => {
+          if (closed) {
+            return;
+          }
+          if (tiles) {
+            map.show(tiles);
+            const sum = (count: (tile: Tile) => number) => tiles.reduce((sum, tile) => sum + count(tile), 0);
+            setSize({ blocks: sum(countBlocks), wires: sum(countWires) });
+          }
+          setNews(news);
+          if (shown === 0) {
+            map.draw();
+            shown = performance.now();
+          }
+          if (news.settled) {
+            resolve({ shown });
+          }
+        };
+        openFolder(folder, tell).then((opened) => {
+          if (!closed) {
+            setOpened(opened);
+            setTrusted(opened.trusted);
+            setAsking(!opened.trusted);
+          }
+        }, reject);
+      });
     const start = async () => {
       if (!parent.current) {
         return;
       }
-      const read = async (ids: number[]) => {
-        try {
-          return await readCode(ids);
-        } catch (error) {
-          fail(error);
-          return ids.map(() => []);
-        }
-      };
       const map = await MapView.create(parent.current, read);
       if (closed) {
         map.destroy();
@@ -125,64 +105,72 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       map.onSelect = setSelected;
       map.onOpen = (file, line) => open({ file, line, column: 1 });
       const started = performance.now();
-      const shown = await load(map);
-      if (measure && !closed && shown !== undefined) {
+      const { shown } = await follow(map);
+      if (measure && !closed) {
         map.draw();
         const wiresMs = performance.now() - started;
         await finishFrameCheck(await checkFrames(map, shown - started, wiresMs));
       }
     };
-    start().catch(fail);
+    start().catch((error) => closed || fail(error));
     return () => {
       closed = true;
       view.current?.destroy();
       view.current = undefined;
     };
-  }, [load, measure, fail, open]);
+  }, [folder, measure, fail, open]);
 
-  useEffect(() => {
-    setUntidy(0);
-    setTidied(false);
-    // Counting takes a moment, and nobody waits for it. A folder that was closed meanwhile has none.
-    if (settled) {
-      countUntidy().then(setUntidy, () => {});
-    }
-  }, [settled]);
-
+  const version = news?.version ?? 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new map has other wires
   useEffect(() => {
+    let wanted = selected !== undefined;
     if (selected !== undefined) {
-      trace(selected).then((traced) => view.current?.trace(selected, traced), fail);
+      trace(selected).then((traced) => wanted && view.current?.trace(selected, traced), fail);
     }
+    return () => {
+      wanted = false;
+    };
   }, [selected, version, fail]);
 
-  const attempt = (work: Promise<unknown>) => work.catch(fail);
-  const trust = () => attempt(trustFolder().then(() => findWires()));
-  const refresh = () => view.current && attempt(load(view.current, true));
-  const tidy = async (change: () => Promise<Tile[]>) => {
-    show(await change());
-    setTidied(change === tidyUp);
+  const isBehind = (news?.doubts ?? 0) > 0;
+  useEffect(() => {
+    const timer = isBehind ? setTimeout(() => setLate(true), PATIENCE) : undefined;
+    return () => {
+      clearTimeout(timer);
+      setLate(false);
+    };
+  }, [isBehind]);
+
+  const attempt = (work: Promise<unknown>) => {
+    setProblem(undefined);
+    work.catch(fail);
   };
-  // Finding wires checks everything again, so its warnings replace the first ones.
-  const { missing = [], warnings = [] } = settled ?? opened ?? {};
+  const trust = () => {
+    setAsking(false);
+    attempt(trustFolder().then(() => setTrusted(true)));
+  };
+  const { files = 0, settled = false, search, missing = [], warnings = [], untidy = 0 } = news ?? {};
   const all = [...missing, ...warnings];
   let label = all.length === 1 ? '1 warning' : `${all.length} warnings`;
-  if (settled && missing.length > 0) {
+  // Before the first search, that is only to be expected.
+  if (missing.length > 0 && (settled || size.wires > 0)) {
     label = 'Wires are missing';
   }
 
   let note: string | undefined;
-  if (search) {
-    note = 'Still looking for wires, so this can change.';
-  } else if (!settled) {
+  if (!settled && !trusted) {
     note = 'Nobody has looked for all wires yet, so some may be missing here.';
+  } else if (search && size.wires === 0) {
+    note = 'Still looking for wires, so this can change.';
+  } else if (late) {
+    note = 'The code has just changed, and so may the wires.';
   } else if (missing.length > 0) {
     note = 'Some wires are missing, maybe here too. The warning below the map says why.';
   }
 
   return (
     <>
-      {opened?.files !== 0 && (
+      {news?.files !== 0 && (
         <Sidebar
           selected={selected}
           version={version}
@@ -194,13 +182,13 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
         />
       )}
       <div ref={parent} className="map" />
-      {opened?.files === 0 && (
+      {news && files === 0 && (
         <main className="welcome">
           <h2>There is no C#, TypeScript, JavaScript or Vue code in this folder</h2>
           <p>{all.join(' ')}</p>
         </main>
       )}
-      {asking && (
+      {asking && !settled && files > 0 && (
         <section className="question">
           <h2>Do you trust this folder?</h2>
           <p>{folder}</p>
@@ -223,34 +211,35 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
       )}
       <footer>
         <strong>{opened?.name ?? folder}</strong>
-        {opened && (
+        {news ? (
           <span>
-            {opened.files.toLocaleString()} files, {opened.blocks.toLocaleString()} blocks
+            {files.toLocaleString()} files, {size.blocks.toLocaleString()} blocks
           </span>
+        ) : (
+          !problem && <span>Reading…</span>
         )}
-        {!opened && !problem && <span>Reading…</span>}
         {search && (
           <span className="search">
-            {opened?.wires ? 'Checking wires' : 'Finding wires'}{' '}
+            {size.wires > 0 ? 'Checking wires' : 'Finding wires'}{' '}
             <progress value={search.done} max={search.of || 1} />
           </span>
         )}
-        {settled && (
-          <span>{Math.round((100 * settled.resolved) / (settled.references || 1))}% of references found</span>
+        {news && trusted && !search && (
+          <span>{Math.round((100 * news.resolved) / (news.references || 1))}% of references found</span>
         )}
-        {opened && opened.files > 0 && !asking && !search && !settled && !problem && (
+        {files > 0 && !trusted && !asking && !settled && (
           <button type="button" className="quiet" onClick={() => setAsking(true)}>
             Find wires…
           </button>
         )}
-        {settled && untidy > 0 && (
+        {settled && (untidy > 0 || news?.tidied) && (
           <button
             type="button"
             className="quiet"
             title="Blocks stay where they are while the code changes. Some parts of the map have become hard to read that way, and this arranges them anew."
-            onClick={() => attempt(tidy(tidied ? undoTidyUp : tidyUp))}
+            onClick={() => attempt(news?.tidied ? undoTidyUp() : tidyUp())}
           >
-            {tidied ? 'Undo tidying up' : 'Tidy up'}
+            {news?.tidied ? 'Undo tidying up' : 'Tidy up'}
           </button>
         )}
         {problem && <span className="problem">Something went wrong: {problem}</span>}
@@ -265,12 +254,12 @@ export function MapPage({ folder, onChoose, checkFrames: measure }: Props) {
           </details>
         )}
         <span className="last">
-          {opened && !search && !asking && (
+          {news && trusted && !search && (
             <button
               type="button"
               className="quiet"
-              title="Reads the folder again and looks up all wires"
-              onClick={refresh}
+              title="The map follows the code by itself. This reads the folder again and looks up all wires, in case something was missed."
+              onClick={() => attempt(refresh())}
             >
               Refresh
             </button>

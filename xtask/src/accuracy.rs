@@ -1,19 +1,17 @@
 //! Compares resolved references with what another tool says about the same commit.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, ensure};
-use plat_engine::{Folder, Graph, LanguageServer, Links, Places, Progress};
-use plat_langs::VueMapper;
-use plat_lsp::{Answer, Joined, Location, Place, RelPath, join};
+use plat_engine::{Folder, Graph, Links, Places, Progress};
+use plat_lsp::{Answer, Joined, Location, Place, RelPath, Sources, join};
 use plat_model::{LangId, RefKind, Span, TileWire};
-use plat_syntax::{Grammar, SourceFile};
+use plat_syntax::SourceFile;
 
 use crate::answer_key::AnswerKey;
 use crate::corpus::{self, Repo};
-use crate::tools;
 
 /// Share of calls, and of reads, that must lead to the same declaration as in the answer key.
 fn bar(lang: LangId) -> f64 {
@@ -65,15 +63,7 @@ async fn check(repo: &Repo) -> Result<bool> {
     let key = AnswerKey::of(repo, files)?;
 
     let started = Instant::now();
-    // As in the window.
-    let has_components = files.values().any(|source| source.grammar == Grammar::Vue);
-    let packages = tools::servers()?.join("node_modules");
-    let mapper = has_components.then(|| VueMapper::new(packages));
-    let server = LanguageServer {
-        lang: repo.lang,
-        spec: plat_langs::server(repo.lang, repo.server()?),
-        mapper,
-    };
+    let server = repo.language_server(&folder)?;
     let ready = Mutex::new(None);
     let progress = |progress| {
         if progress == Progress::Ready(repo.lang) {
@@ -124,7 +114,7 @@ async fn check(repo: &Repo) -> Result<bool> {
             tally.failed += usize::from(matches!(answer, Some(Answer::Failed(_))));
             let Some(expected) = key.targets(file, site.span.start) else { continue };
             let at = |(file, span): &(RelPath, Span)| {
-                let SourceFile { lines, text, .. } = &files[file];
+                let SourceFile { lines, text, .. } = &*files[file];
                 let [start, end] = [span.start, span.end].map(|offset| lines.utf16(text, offset));
                 join(&Location { place: Place::Inside(file.clone()), start, end }, files)
             };
@@ -239,7 +229,7 @@ fn is_around(target: &Joined, file: &RelPath, owner: Option<u32>, source: &Sourc
 }
 
 /// Whether two targets are the same thing, given what is known about the answer key.
-fn same(ours: &Joined, key: &Joined, kind: RefKind, files: &HashMap<RelPath, SourceFile>) -> bool {
+fn same(ours: &Joined, key: &Joined, kind: RefKind, files: &Sources) -> bool {
     if ours == key {
         return true;
     }
@@ -263,7 +253,7 @@ fn same(ours: &Joined, key: &Joined, kind: RefKind, files: &HashMap<RelPath, Sou
     }
 }
 
-fn describe(target: &Joined, files: &HashMap<RelPath, SourceFile>) -> String {
+fn describe(target: &Joined, files: &Sources) -> String {
     match target {
         Joined::Decl(file, index) => {
             let source = &files[file];

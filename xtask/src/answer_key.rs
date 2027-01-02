@@ -6,17 +6,14 @@ use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context as _, Result};
-use plat_lsp::RelPath;
+use plat_lsp::{RelPath, Sources};
 use plat_model::{H128, LineCol, Span};
-use plat_syntax::SourceFile;
 use protobuf::Message as _;
 use scip::types::occurrence::Typed_range;
 use scip::types::{Index, Occurrence, PositionEncoding, SymbolRole};
 
 use crate::corpus::Repo;
 use crate::tools::{self, name_and_version, node_modules};
-
-type Files = HashMap<RelPath, SourceFile>;
 
 pub struct AnswerKey {
     /// By file and byte offset. Only targets inside the repository.
@@ -26,7 +23,7 @@ pub struct AnswerKey {
 }
 
 impl AnswerKey {
-    pub fn of(repo: &Repo, files: &Files) -> Result<Self> {
+    pub fn of(repo: &Repo, files: &Sources) -> Result<Self> {
         match repo.index() {
             Some(index) => AnswerKey::from_index(&index, files),
             None => AnswerKey::from_vue_tools(repo, files),
@@ -39,7 +36,7 @@ impl AnswerKey {
         self.targets.get(file)?.get(&offset).map(Vec::as_slice)
     }
 
-    fn from_index(path: &Path, files: &Files) -> Result<Self> {
+    fn from_index(path: &Path, files: &Sources) -> Result<Self> {
         let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
         let index = Index::parse_from_bytes(&bytes)?;
         let mut definitions: HashMap<String, Vec<(RelPath, Span)>> = HashMap::new();
@@ -98,7 +95,7 @@ impl AnswerKey {
 
     /// SCIP indexers cannot read Vue components. Vue's released tools can, so ask those about
     /// every reference in one.
-    fn from_vue_tools(repo: &Repo, files: &Files) -> Result<Self> {
+    fn from_vue_tools(repo: &Repo, files: &Sources) -> Result<Self> {
         type Position = (u32, u32);
         type Answers = HashMap<String, Vec<Vec<(String, Position, Position)>>>;
 

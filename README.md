@@ -4,11 +4,11 @@ A live map of a codebase. Zoom from packages down to functions, see what calls w
 Every wire on the map comes from a compiler's own understanding of the code, not from guesses.
 
 **Status: early development.** The window opens a folder with C#, TypeScript, JavaScript or Vue code, or a mix of them,
-and draws its map, with wires. When you open the folder again, the map is there at once, and every block is where it
-was. Large classes and folders are divided into groups, such as `get… methods` or `A–F files`. Wires run in the gaps
-between blocks and on into each container, so you can follow each one to the function it is about. You can find any
-block by its name, see what uses it and what it uses, read its code, and open it in your editor. You cannot search the
-code itself yet.
+and draws its map, with wires. While you or a program change the code, the map follows. When you open the folder again,
+the map is there at once, and every block is where it was. Large classes and folders are divided into groups, such as
+`get… methods` or `A–F files`. Wires run in the gaps between blocks and on into each container, so you can follow each
+one to the function it is about. You can find any block by its name, see what uses it and what it uses, read its code,
+and open it in your editor. You cannot search the code itself yet.
 
 ## What works today
 
@@ -38,6 +38,9 @@ layout tests reproduce these numbers. The other tools are an older TypeScript co
 `scip-dotnet` and rust-analyzer's own index. The last two share their compiler with the server we ask, so they show that
 we lose nothing, not that the compiler is right.
 
+When someone saves a file of excalidraw, its blocks follow after 0.2 seconds, and its wires after 0.3. That is on an
+Apple M3, and `cargo xtask live excalidraw` measures it.
+
 ## Finding your way
 
 | | |
@@ -52,7 +55,13 @@ we lose nothing, not that the compiler is right.
 
 When you get closer, a block also says what the code has after its name: the parameters and the result of a function, the
 type of a property, or what a class extends. If it does not fit, click the block to read it on the left. Even closer, its
-code takes the place of that. The code is what the files said when the map was made, and **Refresh** reads them again.
+code takes the place of that.
+
+The map follows the code by itself. When someone saves a file, its blocks change first, and then the wires from and to
+them. After a few seconds without another change, language servers check all other wires again, and "Checking wires"
+stands below the map until they are done. Nothing that was there moves. Decision
+[27](docs/decisions/0027-the-map-follows-the-code.md) has the details. If something is missing all the same, **Refresh**
+reads everything again.
 
 Your editor also opens the folder of the map, or the closest solution if it is Rider, unless that is open already. The
 map finds Visual Studio Code, Cursor, VSCodium, WebStorm, IntelliJ IDEA and Rider. If you have several, it remembers
@@ -122,7 +131,7 @@ folder:
 | Linux | `~/.local/share/io.github.alexolaras.visualcode/maps` |
 
 If nothing has changed since the last time, no language server is started. Otherwise the window shows what it knows and
-searches again in the background. **Refresh** does that at any time.
+searches again in the background.
 
 ## Development
 
@@ -149,6 +158,7 @@ npm run app                                 # opens the window, and reloads it w
 | `cargo xtask servers` | Installs the language servers, or brings them up to date |
 | `cargo xtask corpus` | Downloads eight real repositories and the tools to check against, into `.corpus/` (4.5 GB). With a name such as `excalidraw`, only that one |
 | `cargo xtask accuracy` | Compares our wires in those repositories with what other tools say |
+| `cargo xtask live excalidraw` | Changes files of that repository at random while a map of it is open, and compares the map with a new one |
 | `cargo test -p plat-langs -p plat-engine -- --ignored` | Tests with the real language servers |
 | `cargo xtask frames` | Opens excalidraw in the window twice, for a minute in all, and measures how fast that is and how evenly it draws. The window stays in front of all others |
 | `npm run check`, `npm test` (in `ui`) | Checks and tests the UI |

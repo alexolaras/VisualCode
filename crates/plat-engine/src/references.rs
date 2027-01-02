@@ -30,7 +30,7 @@ pub type Wires = HashMap<NodeId, Vec<Wire>>;
 pub fn references(folder: &Folder, graph: &Graph, links: &Links) -> Vec<Reference> {
     let mut references = Vec::new();
     for (file, targets) in links.iter() {
-        let SourceFile { facts, text, .. } = &folder.sources[file];
+        let SourceFile { facts, text, .. } = &*folder.sources[file];
         for (position, &(index, to)) in targets.iter().enumerate() {
             let site = &facts.sites[index as usize];
             // `Order.create()` is one reference to `create`, and not also one to the `Order` around

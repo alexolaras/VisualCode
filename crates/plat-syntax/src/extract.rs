@@ -2,18 +2,22 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use plat_model::{
-    CallFlavor, DeclHashes, DescKind, Descriptor, H128, LangId, Name, NodeKind, RefKind, Span,
-    TypeFlavor,
+    CallFlavor, DeclHashes, DescKind, Descriptor, H128, Hasher128, LangId, Name, NodeKind, RefKind,
+    Span, TypeFlavor,
 };
 use tree_sitter::{Node, Parser, QueryCursor, StreamingIterator as _, Tree};
 
 use crate::Grammar;
 use crate::grammar::{Capture, Syntax};
-use crate::hashing::DeclHasher;
+use crate::hashing::{DeclHasher, feed_tree};
 use crate::locals::Locals;
 use crate::signature::signature;
 use crate::surroundings::Surroundings;
 use crate::vue::extract_component;
+
+/// Where a declaration is in its file. Those that have the same path, such as the overloads of a
+/// function, are told apart by how many others come before them.
+pub type NumberedPath = (Vec<Descriptor>, usize);
 
 /// Everything the syntax tree says about one file.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
@@ -27,6 +31,8 @@ pub struct FileFacts {
     pub modules: Vec<Span>,
     /// The file does not parse cleanly. The facts cover the parts that do.
     pub has_errors: bool,
+    /// Stays the same as long as only the formatting changes, or comments for people.
+    pub code: H128,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -131,6 +137,18 @@ impl FileFacts {
         self.modules.get(after).copied()
     }
 
+    /// The path of each declaration, see [`FileFacts::local_path`].
+    pub fn numbered_paths(&self) -> Vec<NumberedPath> {
+        let mut counts: HashMap<Vec<Descriptor>, usize> = HashMap::new();
+        let number = |decl| {
+            let path = self.local_path(decl);
+            let count = counts.entry(path.clone()).or_default();
+            *count += 1;
+            (path, *count - 1)
+        };
+        (0..self.decls.len() as u32).map(number).collect()
+    }
+
     /// The part of a declaration's symbol key that this file alone determines.
     pub fn local_path(&self, index: u32) -> Vec<Descriptor> {
         let decl = &self.decls[index as usize];
@@ -199,6 +217,9 @@ pub fn extract(grammar: Grammar, text: &str) -> FileFacts {
     facts.aliases = captured.aliases(&facts.sites);
     facts.modules = captured.modules.iter().map(|&module| span(module)).collect();
     facts.modules.sort_unstable();
+    let mut code = Hasher128::default();
+    feed_tree(root, text, &mut code);
+    facts.code = code.finish();
     facts
 }
 

@@ -6,15 +6,15 @@
 
 #![allow(clippy::unwrap_used)]
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use camino::Utf8PathBuf;
-use plat_langs::{Tour, VueMapper, is_tsconfig, roslyn_program, typescript_program};
+use plat_langs::{Guide, VueMapper, is_tsconfig, roslyn_program, typescript_program};
 use plat_lsp::{
-    Answer, Batch, Change, Joined, Limits, RelPath, Server, ServerSpec, Workspace, join,
+    Answer, Batch, Change, Joined, Limits, RelPath, Server, ServerSpec, Sources, Workspace, join,
 };
 use plat_model::LangId;
 use plat_syntax::{Grammar, SourceFile};
@@ -22,7 +22,7 @@ use plat_syntax::{Grammar, SourceFile};
 /// A project from `fixtures/repos` with a server looking at it.
 struct Project {
     server: Server,
-    files: HashMap<RelPath, SourceFile>,
+    files: Sources,
 }
 
 impl Project {
@@ -42,13 +42,13 @@ impl Project {
 
         let workspace = Workspace::new(&copy).unwrap();
         let server = Server::start(spec, workspace, Limits::default()).await.unwrap();
-        let (mut files, mut changes) = (HashMap::new(), Vec::new());
+        let (mut files, mut changes) = (Sources::new(), Vec::new());
         let (mut projects, mut configs) = (Vec::new(), Vec::new());
         for path in paths {
             let file = path.strip_prefix(&copy).unwrap().to_str().unwrap().replace('\\', "/");
             let text = fs::read_to_string(&path).unwrap();
             if let Some(grammar) = Grammar::for_path(&file) {
-                files.insert(RelPath::new(file), SourceFile::parse(grammar, text));
+                files.insert(RelPath::new(file), Arc::new(SourceFile::parse(grammar, text)));
             } else if file.ends_with(".csproj") {
                 projects.push(RelPath::new(file));
             } else if is_tsconfig(&file) {
@@ -60,16 +60,13 @@ impl Project {
             }
         }
         server.client().sync(changes).await;
-        let on_disk: Vec<_> =
-            files.iter().map(|(file, source)| (file, source.text.as_str())).collect();
-        let projects: Vec<_> = projects.iter().collect();
-        let mut tour = Tour::new(server.client(), lang, on_disk, &configs, &projects).await;
+        let mut guide = Guide::new(server.client().clone(), lang, &files, &projects).await;
+        let mut tour = guide.plan(files.keys(), &configs);
         let mut seen = 0;
-        while let Some(files) = tour.next().await.unwrap() {
-            seen += files.len();
+        while let Some(shown) = guide.next(&mut tour, &files).await.unwrap() {
+            seen += shown.len();
         }
         assert_eq!(seen, files.len());
-        drop(tour);
         Project { server, files }
     }
 
@@ -131,7 +128,7 @@ impl Project {
         let text = before.text.replace(old, new);
         assert_ne!(before.text, text);
         let grammar = Grammar::for_path(file.as_str()).unwrap();
-        self.files.insert(file.clone(), SourceFile::parse(grammar, text.clone()));
+        self.files.insert(file.clone(), Arc::new(SourceFile::parse(grammar, text.clone())));
         let language = plat_langs::language_id(file.as_str());
         let client = self.server.client().clone();
         client.sync([Change::Text { file: file.clone(), language, text }]).await;

@@ -13,7 +13,7 @@ use crate::{Folder, LanguageServer};
 const RULES: u32 = 6;
 
 /// How package managers note down what they have installed, inside `node_modules`.
-const NOTES: [&str; 4] =
+pub(crate) const NOTES: [&str; 4] =
     [".package-lock.json", ".yarn-integrity", ".yarn-state.yml", ".modules.yaml"];
 
 /// Stands for everything besides the source files that a server's answers depend on. As long as it

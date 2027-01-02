@@ -21,14 +21,20 @@ pub(crate) fn extract_component(text: &str) -> FileFacts {
     let in_template = grammar_of_template(&blocks);
 
     let mut facts = FileFacts { has_errors: scanner.broken, ..FileFacts::default() };
+    let mut whole = Hasher128::default();
     for block in blocks {
         match block {
-            Block::Script { grammar, code } => {
-                facts.append(extract(grammar, &text[code.clone()]), code.start as u32);
+            Block::Script { grammar, tag, code } => {
+                let script = extract(grammar, &text[code.clone()]);
+                // What a `generic` component is about is in there.
+                whole.write_delimited(text[tag].as_bytes());
+                whole.write(script.code.as_bytes());
+                facts.append(script, code.start as u32);
             }
             Block::Template { extent, name, pieces } => {
                 let owner = facts.decls.len() as u32;
                 let body = facts.read_template(owner, &pieces, in_template, text);
+                whole.write(body.as_bytes());
                 // It becomes the function that renders the component.
                 facts.decls.push(Decl {
                     kind: FUNCTION,
@@ -45,6 +51,7 @@ pub(crate) fn extract_component(text: &str) -> FileFacts {
             }
         }
     }
+    facts.code = whole.finish();
     facts
 }
 
@@ -54,7 +61,7 @@ pub(crate) fn code_of_component(text: &str, tokens: &mut Vec<(Span, Token)>) {
     let in_template = grammar_of_template(&blocks);
     for block in blocks {
         match block {
-            Block::Script { grammar, code } => {
+            Block::Script { grammar, code, .. } => {
                 add_tokens(grammar, &text[code.clone()], code.start as u32, tokens);
             }
             Block::Template { name, pieces, .. } => {
@@ -173,8 +180,17 @@ impl FileFacts {
 }
 
 enum Block {
-    Script { grammar: Grammar, code: Range<usize> },
-    Template { extent: Range<usize>, name: Range<usize>, pieces: Vec<Piece> },
+    Script {
+        grammar: Grammar,
+        /// The one that opens it.
+        tag: Range<usize>,
+        code: Range<usize>,
+    },
+    Template {
+        extent: Range<usize>,
+        name: Range<usize>,
+        pieces: Vec<Piece>,
+    },
 }
 
 /// Something in a template, in source order.
@@ -234,6 +250,7 @@ impl<'a> Scanner<'a> {
                 continue;
             }
             // Everything else is opaque up to its closing tag.
+            let tag = start..self.at;
             let code = self.raw(name);
             let grammar = match lang.unwrap_or("js") {
                 "ts" => Grammar::TypeScript,
@@ -242,7 +259,7 @@ impl<'a> Scanner<'a> {
                 _ => continue,
             };
             if name == "script" {
-                blocks.push(Block::Script { grammar, code });
+                blocks.push(Block::Script { grammar, tag, code });
             }
         }
         blocks

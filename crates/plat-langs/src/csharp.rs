@@ -77,9 +77,9 @@ pub(crate) fn sdks() -> Vec<String> {
 ///
 /// It can also look for them itself, but then it stops at the solution in the workspace if there
 /// is one, and says nothing about projects that are not part of it.
-pub(crate) fn open_projects(client: &Client, projects: &[&RelPath]) {
+pub(crate) fn open_projects<'a>(client: &Client, projects: impl IntoIterator<Item = &'a RelPath>) {
     let projects: Vec<String> =
-        projects.iter().map(|project| client.workspace().uri(project)).collect();
+        projects.into_iter().map(|project| client.workspace().uri(project)).collect();
     client.tell("project/open", json!({ "projects": projects }));
 }
 

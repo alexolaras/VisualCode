@@ -34,3 +34,4 @@ jobs:
       - run: cargo xtask corpus
       - run: cargo test -p plat-langs -- --ignored
       - run: cargo xtask accuracy
+      - run: cargo xtask live excalidraw element-plus

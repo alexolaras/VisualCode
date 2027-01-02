@@ -75,7 +75,8 @@ impl Graph {
         let packages = packages(folder);
         let mut contents: Vec<Contents> = packages.iter().map(|_| Contents::default()).collect();
         // The order of a hash map is a new one each time. The map must not be.
-        let sources: BTreeMap<&RelPath, &SourceFile> = folder.sources.iter().collect();
+        let sources = folder.sources.iter().map(|(file, source)| (file, &**source));
+        let sources: BTreeMap<&RelPath, &SourceFile> = sources.collect();
         for (&file, source) in &sources {
             let lang = source.grammar.lang();
             let package = package_of(&packages, file, lang);

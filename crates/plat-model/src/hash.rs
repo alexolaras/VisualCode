@@ -1,7 +1,7 @@
 use std::fmt;
 
 /// A 128-bit fingerprint: BLAKE3, truncated.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct H128([u8; 16]);
 
 impl H128 {

@@ -18,9 +18,9 @@ mod server;
 mod workspace;
 
 pub use client::{
-    Answer, Batch, Change, Client, Failure, Limits, Location, Readiness, Settings, Stale,
+    Answer, Batch, Change, Client, Event, Failure, Limits, Location, Readiness, Settings, Stale,
     StartError, Status,
 };
-pub use join::{Joined, join};
+pub use join::{Joined, Sources, join};
 pub use server::{Server, ServerSpec};
 pub use workspace::{Place, RelPath, Workspace};

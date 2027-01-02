@@ -75,12 +75,23 @@ pub struct Stale;
 pub enum Change {
     /// The one on disk, which is this text.
     ///
-    /// Only for files that have not changed since the server started. Servers
-    /// notice changes on disk in their own time, and until then they answer
-    /// from the old version without saying so. Send later versions as text.
+    /// Only for files that have not changed since the server started, or that it was told about
+    /// with [`Client::notice`]. Servers notice changes on disk in their own time, and until then
+    /// they answer from the old version without saying so. If a server does not listen to us, send
+    /// later versions as text.
     Disk { file: RelPath, text: String },
     /// This text, whatever is on disk.
     Text { file: RelPath, language: &'static str, text: String },
+    /// None. There is no such file, or not any more.
+    Gone { file: RelPath },
+}
+
+/// What has happened to a file on the disk. The numbers are those of the protocol.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Event {
+    Created = 1,
+    Changed = 2,
+    Deleted = 3,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -294,6 +305,17 @@ impl Client {
         }
     }
 
+    /// Tells the server what has happened on the disk, once no query is running, so that it reads
+    /// those files again. What it has as text stays as it is until [`Client::sync`] changes that.
+    pub async fn notice<'a>(&self, events: impl IntoIterator<Item = (&'a RelPath, Event)>) {
+        let change = |(file, event): (&RelPath, Event)| json!({ "uri": self.shared.workspace.uri(file), "type": event as u8 });
+        let changes: Vec<Value> = events.into_iter().map(change).collect();
+        if !changes.is_empty() {
+            let _documents = self.shared.documents.write().await;
+            self.shared.notify("workspace/didChangeWatchedFiles", json!({ "changes": changes }));
+        }
+    }
+
     /// Changes what the server sees, once no query is running.
     ///
     /// Queries that start later see the new versions. Unfinished batches for a
@@ -334,6 +356,15 @@ impl Client {
                             .notify("textDocument/didOpen", json!({ "textDocument": document }));
                     } else {
                         self.shared.change(&uri, version, &text);
+                    }
+                }
+                Change::Gone { file } => {
+                    let uri = self.shared.workspace.uri(&file);
+                    if let Some(Document { open: Some(_), .. }) = documents.remove(&file) {
+                        self.shared.notify(
+                            "textDocument/didClose",
+                            json!({ "textDocument": { "uri": uri } }),
+                        );
                     }
                 }
             }

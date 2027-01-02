@@ -128,7 +128,7 @@ pub(crate) fn open_in_editor(
     current: State<'_, Current>,
     editors: State<'_, Editors>,
 ) -> Result<(), String> {
-    let map = current.map()?;
+    let map = current.map(None)?;
     let folder = map.folder();
     // Nothing else is ever opened, whatever the window asks for.
     let (file, source) = folder
@@ -138,7 +138,7 @@ pub(crate) fn open_in_editor(
     // This also makes all separators the same on Windows.
     let path: PathBuf = folder.workspace.path(file).as_std_path().components().collect();
     if !path.is_file() {
-        return Err(format!("{file} is not there any more. Refresh the map to see what is"));
+        return Err(format!("{file} is not there any more"));
     }
     let lang = source.grammar.lang();
     let mut found = editors.best_first(lang).into_iter();

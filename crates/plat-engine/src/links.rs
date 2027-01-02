@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use plat_lsp::{Answer, RelPath};
 use plat_model::{H128, Hasher128, LangId, Node, NodeId, NodeKind, RefKind, TypeFlavor};
 use plat_store::{Saved, SavedFile, SavedSearch};
-use plat_syntax::{Grammar, SourceFile};
+use plat_syntax::{Grammar, NumberedPath, SourceFile};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -161,6 +162,88 @@ impl Links {
         links
     }
 
+    /// Puts answers about some files in place of what was known about them.
+    pub(crate) fn amended(&self, folder: &Folder, graph: &Graph, answers: &Answers) -> Links {
+        let mut links = self.clone();
+        for (lang, error) in &answers.failures {
+            links.failures.insert(*lang, error.to_string());
+        }
+        for (file, given) in answers.by_file() {
+            let search = lang_of(file).and_then(|lang| self.searches.get(&lang));
+            // As in the last search, packages can be missing that were there before.
+            let has_earlier = search.is_some_and(|search| search.gaps.has_earlier);
+            let earlier = self.files.get(file).filter(|_| has_earlier);
+            let (file_links, _) = FileLinks::new(folder, graph, answers, file, given, earlier);
+            links.files.insert(file.clone(), file_links);
+        }
+        links
+    }
+
+    /// The same links after the code has changed. `nodes` has the new block for each one from
+    /// before, if it is still there.
+    ///
+    /// Files that have changed keep the links that most likely still hold, until someone asks a
+    /// server.
+    pub(crate) fn followed(
+        &self,
+        before: &Folder,
+        now: &Folder,
+        nodes: &[Option<NodeId>],
+    ) -> Links {
+        let mut links = Links { files: BTreeMap::new(), ..self.clone() };
+        let mut outdated = |file: &RelPath| {
+            let search = lang_of(file).and_then(|lang| links.searches.get_mut(&lang));
+            if let Some(search) = search {
+                search.setup = None;
+            }
+        };
+        for (file, known) in &self.files {
+            let Some(source) = now.sources.get(file) else {
+                outdated(file);
+                continue;
+            };
+            let old = &before.sources[file];
+            let target = |to: NodeId| nodes[to.index()];
+            let targets: Vec<(u32, NodeId)> = if means_the_same(old, source) {
+                let targets = known.targets.iter();
+                targets.filter_map(|&(site, to)| Some((site, target(to)?))).collect()
+            } else {
+                outdated(file);
+                let sites = same_sites(old, source);
+                let targets = known.targets.iter();
+                targets.filter_map(|&(it, to)| Some((sites[it as usize]?, target(to)?))).collect()
+            };
+            if targets.len() < known.targets.len() {
+                outdated(file);
+            }
+            let mentions = source.facts.sites.iter().filter(|site| site.is_mention()).count();
+            let resolved = known.resolved.min(mentions as u32);
+            links.files.insert(file.clone(), FileLinks { resolved, targets, ..*known });
+        }
+        now.sources.keys().filter(|file| !before.sources.contains_key(*file)).for_each(outdated);
+        links
+    }
+
+    /// Whether a language has been searched at least once.
+    pub(crate) fn is_known(&self, lang: LangId) -> bool {
+        self.searches.contains_key(&lang)
+    }
+
+    /// Whether someone has at least tried to do that.
+    pub(crate) fn was_searched(&self, lang: LangId) -> bool {
+        self.is_known(lang) || self.failures.contains_key(&lang)
+    }
+
+    /// Whether anything at all is known about a file.
+    pub(crate) fn has_file(&self, file: &RelPath) -> bool {
+        self.files.contains_key(file)
+    }
+
+    /// The blocks that the site of a file leads to.
+    pub(crate) fn targets(&self, file: &RelPath, site: u32) -> &[(u32, NodeId)] {
+        self.files.get(file).map_or(&[], |links| links.targets_of(site))
+    }
+
     /// The same with the failures of other links, which are not saved.
     pub(crate) fn with_failures_of(self, other: &Links) -> Links {
         Links { failures: other.failures.clone(), ..self }
@@ -312,6 +395,49 @@ fn can_add(graph: &Graph, id: NodeId) -> bool {
 
 fn lang_of(file: &RelPath) -> Option<LangId> {
     Grammar::for_path(file.as_str()).map(Grammar::lang)
+}
+
+/// Whether nothing but formatting differs between two versions of a file, so that references lead
+/// where they did.
+pub(crate) fn means_the_same(before: &Arc<SourceFile>, now: &Arc<SourceFile>) -> bool {
+    Arc::ptr_eq(before, now)
+        || before.facts.code == now.facts.code && before.facts.sites.len() == now.facts.sites.len()
+}
+
+/// What tells the sites of a declaration apart: what each of them does, and with which name.
+type Mark<'a> = (RefKind, &'a str);
+
+/// The positions of some sites and what they are, in the order of the code.
+type Marks<'a> = Vec<(u32, Mark<'a>)>;
+
+/// The sites in each declaration of a file. Those outside of any have no path.
+fn sites_by_owner(source: &SourceFile) -> BTreeMap<NumberedPath, Marks<'_>> {
+    let SourceFile { facts, text, .. } = source;
+    let owners = facts.numbered_paths();
+    let mut sites: BTreeMap<NumberedPath, Marks> = BTreeMap::new();
+    for (index, site) in (0..).zip(&facts.sites) {
+        let owner = site.owner.map(|owner| owners[owner as usize].clone());
+        let mark = (site.kind, site.span.of(text));
+        sites.entry(owner.unwrap_or_default()).or_default().push((index, mark));
+    }
+    sites
+}
+
+/// The new position of each site of a file that is most likely still the same after a change: those
+/// before and after the place where something has changed, in each declaration.
+fn same_sites(before: &SourceFile, now: &SourceFile) -> Vec<Option<u32>> {
+    let mut same = vec![None; before.facts.sites.len()];
+    let now = sites_by_owner(now);
+    for (owner, old) in sites_by_owner(before) {
+        let Some(new) = now.get(&owner) else { continue };
+        let is_same = |(old, new): &(&(u32, Mark), &(u32, Mark))| old.1 == new.1;
+        let first = old.iter().zip(new).take_while(is_same).count();
+        let rest = old[first..].iter().rev().zip(new[first..].iter().rev()).take_while(is_same);
+        for ((old, _), (new, _)) in old.iter().zip(new).take(first).chain(rest) {
+            same[*old as usize] = Some(*new);
+        }
+    }
+    same
 }
 
 /// Tells whether saved links still fit a file. They do if it has the same text, and we still find

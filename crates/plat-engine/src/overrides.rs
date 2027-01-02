@@ -6,17 +6,15 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use plat_lsp::{Answer, Joined, Location, Place, RelPath};
+use plat_lsp::{Answer, Joined, Location, Place, RelPath, Sources};
 use plat_model::{LangId, NodeKind, RefKind};
 use plat_syntax::{Decl, SourceFile};
 
+use crate::Answers;
 use crate::heritage::{is_abstract, type_around};
-use crate::resolve::Answers;
-
-type Sources = HashMap<RelPath, SourceFile>;
 
 /// A declaration, by its file and its index there.
-type Id<'a> = (&'a RelPath, u32);
+pub(crate) type Id<'a> = (&'a RelPath, u32);
 
 /// The name of a member, and whether it is `static`.
 type Name<'a> = (&'a str, bool);
@@ -31,11 +29,14 @@ struct Types<'a> {
 
 /// Where each member leads that takes the place of others, by its file and the position of its site
 /// there.
-pub(crate) fn overrides(
+///
+/// `known` tells which types a reference leads to if it is in a file without answers.
+pub(crate) fn overrides<'a>(
     answers: &Answers,
-    sources: &Sources,
+    sources: &'a Sources,
+    known: impl Fn(&RelPath, usize) -> Vec<Id<'a>>,
 ) -> BTreeMap<(RelPath, usize), Answer> {
-    let types = Types::new(answers, sources);
+    let types = Types::new(answers, sources, known);
     let mut found: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     for &class in types.bases.keys().filter(|&&id| !is_abstract(types.decl(id))) {
         let above = types.above(class);
@@ -74,22 +75,32 @@ pub(crate) fn overrides(
 }
 
 impl<'a> Types<'a> {
-    fn new(answers: &Answers, sources: &'a Sources) -> Self {
-        let is_typescript =
-            |(_, source): &(_, &SourceFile)| source.grammar.lang() == LangId::TypeScript;
+    fn new(
+        answers: &Answers,
+        sources: &'a Sources,
+        known: impl Fn(&RelPath, usize) -> Vec<Id<'a>>,
+    ) -> Self {
         let mut types = Types { sources, bases: BTreeMap::new(), members: HashMap::new() };
-        for (file, source) in sources.iter().filter(is_typescript) {
+        for (file, source) in sources {
+            if source.grammar.lang() != LangId::TypeScript {
+                continue;
+            }
             for (index, site) in source.facts.sites.iter().enumerate() {
                 if let (RefKind::Extends | RefKind::Implements, Some(owner)) =
                     (site.kind, site.owner)
                 {
-                    let targets = answers.targets(file, index, sources).into_iter();
-                    let targets = targets.filter_map(|target| match target {
+                    let decl = |target| match target {
                         Joined::Decl(file, decl) => Some((sources.get_key_value(&file)?.0, decl)),
                         _ => None,
-                    });
-                    let is_type = |&id: &Id| matches!(types.decl(id).kind, NodeKind::Type(_));
-                    let targets: Vec<Id> = targets.filter(is_type).collect();
+                    };
+                    let mut targets: Vec<Id> = match answers.by_file.contains_key(file) {
+                        true => {
+                            let targets = answers.targets(file, index, sources).into_iter();
+                            targets.filter_map(decl).collect()
+                        }
+                        false => known(file, index),
+                    };
+                    targets.retain(|&id| matches!(types.decl(id).kind, NodeKind::Type(_)));
                     types.bases.entry((file, owner)).or_default().extend(targets);
                 }
             }
@@ -127,7 +138,7 @@ impl<'a> Types<'a> {
     }
 
     fn location(&self, id: Id) -> Location {
-        let SourceFile { lines, text, .. } = &self.sources[id.0];
+        let SourceFile { lines, text, .. } = &*self.sources[id.0];
         let name = self.decl(id).name_span;
         let [start, end] = [name.start, name.end].map(|at| lines.utf16(text, at));
         Location { place: Place::Inside(id.0.clone()), start, end }

@@ -19,6 +19,8 @@ pub(crate) struct DeclHasher<'a, 'tree> {
     /// Nodes that are hashed as part of some declaration, and so not as part of
     /// the one around it.
     nested: HashSet<usize>,
+    /// Whether comments count that say something to the compiler.
+    with_remarks: bool,
 }
 
 // Markers that keep the encoding unambiguous.
@@ -37,7 +39,7 @@ impl<'a, 'tree> DeclHasher<'a, 'tree> {
             nested.extend([decl.id(), outermost(decl).id()]);
             nested.extend(surroundings.prelude(decl).iter().map(|node| node.id()));
         }
-        DeclHasher { text, surroundings, nested }
+        DeclHasher { text, surroundings, nested, with_remarks: false }
     }
 
     pub(crate) fn hash(&self, decl: Node<'tree>, name: Node<'tree>, kind: NodeKind) -> DeclHashes {
@@ -107,7 +109,9 @@ impl<'a, 'tree> DeclHasher<'a, 'tree> {
             let node = cursor.node();
             let id = node.id();
             let mut descended = false;
-            if is_comment(node) || skip.contains(&id) {
+            if self.with_remarks && is_comment(node) && is_remark(self.slice(node)) {
+                feed_prose(self.slice(node), out);
+            } else if is_comment(node) || skip.contains(&id) {
                 // Not part of this hash.
             } else if id != own.id() && id != root.id() && self.nested.contains(&id) {
                 after_decl = true;
@@ -167,9 +171,20 @@ impl<'a, 'tree> DeclHasher<'a, 'tree> {
 /// Hashes a piece of code that stands on its own.
 pub(crate) fn feed_code(grammar: Grammar, code: &str, out: &mut Hasher128) {
     let Some(syntax) = grammar.syntax() else { return };
-    let tree = parse(syntax, code);
-    let surroundings = Surroundings::new(code, std::iter::empty());
-    DeclHasher::new(code, &surroundings, std::iter::empty()).feed(tree.root_node(), &[], out);
+    feed_tree(parse(syntax, code).root_node(), code, out);
+}
+
+/// Hashes everything in a file that can have a say in what its code means.
+pub(crate) fn feed_tree(root: Node, text: &str, out: &mut Hasher128) {
+    let surroundings = Surroundings::new(text, std::iter::empty());
+    let hasher = DeclHasher::new(text, &surroundings, std::iter::empty());
+    DeclHasher { with_remarks: true, ..hasher }.feed(root, &[], out);
+}
+
+/// Whether a compiler reads a comment: for types, as in JavaScript's `/** @type {Order} */` and
+/// Python's `# type: Order`, or for other files, as in `/// <reference path="order.ts" />`.
+fn is_remark(comment: &str) -> bool {
+    ["@", "<reference", "type:"].iter().any(|sign| comment.contains(sign))
 }
 
 /// The parts of a declaration that its users do not see.

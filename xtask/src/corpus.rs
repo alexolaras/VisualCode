@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
-use plat_engine::Folder;
-use plat_langs::{roslyn_program, typescript_program};
+use plat_engine::{Folder, LanguageServer};
+use plat_langs::{VueMapper, roslyn_program, typescript_program};
 use plat_model::LangId;
+use plat_syntax::Grammar;
 
 use crate::tools::{self, dotnet, dotnet_tool, name_and_version, node_modules, run};
 
@@ -115,6 +116,15 @@ impl Repo {
             LangId::Python => bail!("no Python repository yet"),
             LangId::CSharp => Ok(roslyn_program(&tools::servers()?.join("roslyn")).into()),
         }
+    }
+
+    /// The same as in the window.
+    pub fn language_server(&self, folder: &Folder) -> Result<LanguageServer> {
+        let has_components = folder.sources.values().any(|source| source.grammar == Grammar::Vue);
+        let packages = tools::servers()?.join("node_modules");
+        let mapper = has_components.then(|| VueMapper::new(packages));
+        let spec = plat_langs::server(self.lang, self.server()?);
+        Ok(LanguageServer { lang: self.lang, spec, mapper })
     }
 
     /// The SCIP index: where an independent run says each reference leads. `None` for Vue, which
@@ -243,7 +253,7 @@ fn link_directory(target: &Path, link: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn make_link(target: &Path, link: &Path) -> Result<()> {
+pub fn make_link(target: &Path, link: &Path) -> Result<()> {
     // Junctions, unlike symbolic links, need no special rights.
     let mut command = Command::new("cmd");
     command.args(["/C", "mklink", "/J"]).arg(link).arg(dunce::canonicalize(target)?);
@@ -251,7 +261,7 @@ fn make_link(target: &Path, link: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn make_link(target: &Path, link: &Path) -> Result<()> {
+pub fn make_link(target: &Path, link: &Path) -> Result<()> {
     Ok(std::os::unix::fs::symlink(fs::canonicalize(target)?, link)?)
 }
 

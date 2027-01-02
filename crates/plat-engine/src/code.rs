@@ -44,7 +44,7 @@ pub struct Position {
 pub(crate) fn positions(folder: &Folder, graph: &Graph, id: NodeId) -> Vec<Position> {
     let origins = graph.origins().filter(|&(origin, ..)| origin == id);
     let position = |(_, file, decl): (_, &RelPath, Option<u32>)| {
-        let SourceFile { text, lines, facts, .. } = &folder.sources[file];
+        let SourceFile { text, lines, facts, .. } = &*folder.sources[file];
         let start = decl.map_or(0, |decl| facts.decls[decl as usize].name_span.start);
         let LineCol { line, col } = lines.utf16(text, start);
         Position { file: file.clone(), line: line + 1, column: col + 1 }

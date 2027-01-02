@@ -31,3 +31,4 @@ To change one, add a new page that replaces it. Do not rewrite the old one.
 | [0024](0024-typescript-projects-one-after-the-other.md) | TypeScript's server goes through one project after the other |
 | [0025](0025-packages-lead-to-their-code.md) | Packages in the folder lead to their code, not to what is built from it |
 | [0026](0026-containers-are-open-or-closed.md) | A container is open or closed, never in between |
+| [0027](0027-the-map-follows-the-code.md) | The map follows the code: a quick answer first, then a certain one |

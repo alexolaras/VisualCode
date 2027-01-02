@@ -12,6 +12,7 @@ publish.workspace = true
 camino.workspace = true
 futures-util.workspace = true
 ignore.workspace = true
+notify.workspace = true
 plat-langs.workspace = true
 plat-layout.workspace = true
 plat-lsp.workspace = true
@@ -22,11 +23,13 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
+dunce.workspace = true
 insta.workspace = true
 proptest.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

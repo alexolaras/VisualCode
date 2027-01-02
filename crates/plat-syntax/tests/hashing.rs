@@ -105,6 +105,13 @@ proptest! {
         let after = extract(grammar, &edited);
         let (old, new) = (fingerprint(&before), fingerprint(&after));
         prop_assert_ne!(&old, &new, "edit at byte {} went unnoticed: {}", at, line);
+        // Only the text of a doc comment can change without a change of the code.
+        let without_docs = |all: &[(String, DeclHashes)]| {
+            all.iter().map(|(path, it)| (path.clone(), it.signature, it.body)).collect::<Vec<_>>()
+        };
+        if without_docs(&old) != without_docs(&new) {
+            prop_assert_ne!(before.code, after.code, "edit at byte {} went unnoticed: {}", at, line);
+        }
 
         // If the structure survived, the damage must stay where the edit was.
         let paths = |all: &[(String, DeclHashes)]| all.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>();
@@ -277,6 +284,42 @@ fn fields_declared_together_share_their_type() {
 }
 
 /// Renames are found by looking for the same code under a new name.
+#[test]
+fn a_file_stays_the_same_if_only_people_see_a_difference() {
+    use Grammar::{CSharp, JavaScript, Python, TypeScript, Vue};
+    let code = |grammar, text| extract(grammar, text).code;
+    let same = [
+        (TypeScript, "a();\nconst b = [1, 2];", "// Why.\na()  ;\n\nconst b = [\n  1,\n  2,\n];"),
+        (TypeScript, "/** One. */\nfunction a() {}", "/** Two. */\nfunction a() {}"),
+        (CSharp, "/// <summary>One</summary>\nclass A { }", "class A\n{\n}"),
+        (Vue, "<script>\na()\n</script>", "<!-- Hm. -->\n<script>a() // Why.\n</script>"),
+        (
+            Vue,
+            "<template><p>a b</p></template>",
+            "<template>\n<p>a\nb</p></template><style>p {}</style>",
+        ),
+    ];
+    for (grammar, a, b) in same {
+        assert!(code(grammar, a) == code(grammar, b), "{a}\n---\n{b}");
+    }
+    let different = [
+        // The name, and what is outside of all declarations.
+        (TypeScript, "function a() {}", "function b() {}"),
+        (TypeScript, "import { a } from './a'", "import { a } from './b'"),
+        // Comments that a compiler reads.
+        (TypeScript, "a()", "/// <reference types=\"node\" />\na()"),
+        (JavaScript, "/** @type {A} */\nlet a", "/** @type {B} */\nlet a"),
+        (Python, "a = []  # type: A", "a = []  # type: B"),
+        (Python, "if a:\n  b()\nc()", "if a:\n  b()\n  c()"),
+        (Vue, "<script>a()</script>", "<script>b()</script>"),
+        (Vue, "<script lang=\"ts\">a()</script>", "<script lang=\"ts\" generic=\"T\">a()</script>"),
+        (Vue, "<template><p>a</p></template>", "<template><p>b</p></template>"),
+    ];
+    for (grammar, a, b) in different {
+        assert!(code(grammar, a) != code(grammar, b), "{a}\n---\n{b}");
+    }
+}
+
 #[test]
 fn the_name_is_not_part_of_the_hash() {
     assert_eq!(

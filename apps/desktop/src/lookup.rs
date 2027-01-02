@@ -86,13 +86,15 @@ pub(crate) struct Around {
     name: String,
 }
 
-/// The blocks whose names fit a query, the best ones first.
+/// The blocks whose names fit a query, the best ones first. Like all others here, this is about the
+/// version of the map that the view shows.
 #[tauri::command(async)]
 pub(crate) fn find_blocks(
     query: String,
+    version: u32,
     current: State<'_, Current>,
 ) -> Result<Listing<Listed>, String> {
-    let map = current.map()?;
+    let map = current.map(Some(version))?;
     let found = map.find(&query, LISTED);
     let items = found.blocks.iter().map(|&id| Listed::new(map.graph(), id));
     Ok(Listing { items: items.collect(), total: found.total })
@@ -102,10 +104,11 @@ pub(crate) fn find_blocks(
 #[tauri::command(async)]
 pub(crate) fn look_at(
     id: u32,
+    version: u32,
     current: State<'_, Current>,
     editors: State<'_, Editors>,
 ) -> Result<Option<Details>, String> {
-    let map = current.map()?;
+    let map = current.map(Some(version))?;
     let graph = map.graph();
     let Some(id) = graph.ids().nth(id as usize) else { return Ok(None) };
     let relations = map.relations(id);
@@ -152,8 +155,12 @@ pub(crate) struct Traced {
 /// The wires between a block and whatever uses it or is used by it, on their whole way. There are
 /// none for a block that is not on the map any more.
 #[tauri::command(async)]
-pub(crate) fn trace(id: u32, current: State<'_, Current>) -> Result<Vec<Traced>, String> {
-    let map = current.map()?;
+pub(crate) fn trace(
+    id: u32,
+    version: u32,
+    current: State<'_, Current>,
+) -> Result<Vec<Traced>, String> {
+    let map = current.map(Some(version))?;
     let id = map.graph().ids().nth(id as usize);
     let traced = id.map(|id| map.trace(id)).unwrap_or_default();
     let traced = traced.into_iter().map(|it| Traced {
@@ -196,9 +203,10 @@ impl From<plat_engine::Piece> for Piece {
 #[tauri::command(async)]
 pub(crate) fn read_code(
     ids: Vec<u32>,
+    version: u32,
     current: State<'_, Current>,
 ) -> Result<Vec<Vec<Excerpt>>, String> {
-    let code = current.map()?.code(&ids.into_iter().map(NodeId).collect::<Vec<_>>());
+    let code = current.map(Some(version))?.code(&ids.into_iter().map(NodeId).collect::<Vec<_>>());
     let excerpt = |excerpt: plat_engine::Excerpt| Excerpt {
         file: excerpt.file.to_string(),
         line: excerpt.line,

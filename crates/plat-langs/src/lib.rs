@@ -19,7 +19,7 @@ use plat_syntax::Decl;
 use serde_json::json;
 
 pub use csharp::{BUILD_FILES, is_build_file, roslyn_program};
-pub use tour::Tour;
+pub use tour::{Guide, Tour};
 pub use tsconfig::{TSCONFIGS, is_for_node, is_tsconfig, with_references};
 pub use vue::VueMapper;
 
